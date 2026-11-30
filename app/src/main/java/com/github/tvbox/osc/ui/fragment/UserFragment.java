@@ -48,12 +48,13 @@ import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.ArrayList;
 import java.text.SimpleDateFormat;
-import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * @author pj567
@@ -87,7 +88,9 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     private int doubanPage = 0;
     private boolean doubanLoading = false;
     private boolean doubanEnd = false;
+    private final Set<String> seenDoubanIds = new HashSet<>();
     private static final int DOUBAN_PAGE_SIZE = 20;
+    private static final int DOUBAN_REXXAR_LIMIT = 500;
     private static final String DOUBAN_MOBILE_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
 
     public static UserFragment newInstance() {
@@ -305,6 +308,14 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                 super.onScrolled(recyclerView, dx, dy);
                 // 按键触发的平滑滚动和手指滑动都会走到这里，统一按 Hero 的位置换算顶栏收起程度
                 syncTopBar();
+                if (dy > 0) {
+                    RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+                    if (lm instanceof androidx.recyclerview.widget.LinearLayoutManager) {
+                        int lastVisible = ((androidx.recyclerview.widget.LinearLayoutManager) lm).findLastVisibleItemPosition();
+                        int dataPos = homeHotVodAdapter == null ? lastVisible : lastVisible - homeHotVodAdapter.getHeaderLayoutCount();
+                        preloadMoreDouban(dataPos);
+                    }
+                }
             }
         });
         tvHotListForGrid.setOnInBorderKeyEventListener(new TvRecyclerView.OnInBorderKeyEventListener() {
@@ -816,11 +827,11 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         void onError();
     }
 
-    /** 豆瓣热播一页：同一天内直接用缓存（缓存键按 yyyyMMdd，避免 2026-1-11 与 2026-11-1 撞键） */
-    private void requestDoubanPage(int start, DoubanPageCallback callback) {
-        String today = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date()) + "_" + start;
-        String requestKey = "home_hot_" + start;
-        String requestDayKey = "home_hot_day_" + start;
+    /** 首页双通道（偶数页电影、奇数页电视剧）无限分页，同一天内复用缓存 */
+    private void requestDoubanPage(int pageIndex, DoubanPageCallback callback) {
+        String today = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date()) + "_" + pageIndex;
+        String requestKey = "home_mvtv_v2_" + pageIndex;
+        String requestDayKey = "home_mvtv_v2_day_" + pageIndex;
         if (today.equals(Hawk.get(requestDayKey, ""))) {
             String json = Hawk.get(requestKey, "");
             if (!json.isEmpty()) {
@@ -828,45 +839,76 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                 return;
             }
         }
-        int year = Calendar.getInstance().get(Calendar.YEAR);
-        String doubanHotURL = "https://movie.douban.com/j/new_search_subjects?sort=U&range=0,10&tags=&playable=1&start=" + start + "&year_range=" + year + "," + year;
-        OkGo.<String>get(doubanHotURL).tag(this).headers("User-Agent", UA.random()).execute(new AbsCallback<String>() {
-            @Override
-            public void onSuccess(Response<String> response) {
-                String netJson = response.body();
-                Hawk.put(requestDayKey, today);
-                Hawk.put(requestKey, netJson);
-                if (isAdded()) {
-                    callback.onJson(netJson);
-                }
+        boolean isMovie = (pageIndex % 2) == 0;
+        int channelStart = (pageIndex / 2) * DOUBAN_PAGE_SIZE;
+        String url;
+        String ua;
+        String referer;
+        if (channelStart < DOUBAN_REXXAR_LIMIT) {
+            if (isMovie) {
+                url = "https://m.douban.com/rexxar/api/v2/movie/recommend?start=" + channelStart
+                        + "&count=" + DOUBAN_PAGE_SIZE + "&sort=U&tags=";
+            } else {
+                url = "https://m.douban.com/rexxar/api/v2/tv/recommend?start=" + channelStart
+                        + "&count=" + DOUBAN_PAGE_SIZE + "&sort=U&tags=%E7%94%B5%E8%A7%86%E5%89%A7";
             }
+            ua = DOUBAN_MOBILE_UA;
+            referer = "https://m.douban.com/movie/";
+        } else {
+            String tag = isMovie ? "%E7%94%B5%E5%BD%B1" : "%E7%94%B5%E8%A7%86%E5%89%A7";
+            url = "https://movie.douban.com/j/new_search_subjects?sort=U&range=0,10&tags=" + tag + "&start=" + channelStart;
+            ua = UA.random();
+            referer = "https://movie.douban.com/";
+        }
+        OkGo.<String>get(url)
+                .tag(this)
+                .headers("User-Agent", ua)
+                .headers("Referer", referer)
+                .execute(new AbsCallback<String>() {
+                    @Override
+                    public void onSuccess(Response<String> response) {
+                        String netJson = response.body();
+                        if (netJson != null && !netJson.isEmpty()) {
+                            Hawk.put(requestDayKey, today);
+                            Hawk.put(requestKey, netJson);
+                        }
+                        if (isAdded()) {
+                            callback.onJson(netJson);
+                        }
+                    }
 
-            @Override
-            public void onError(Response<String> response) {
-                super.onError(response);
-                if (isAdded()) {
-                    callback.onError();
-                }
-            }
+                    @Override
+                    public void onError(Response<String> response) {
+                        super.onError(response);
+                        if (isAdded()) {
+                            callback.onError();
+                        }
+                    }
 
-            @Override
-            public String convertResponse(okhttp3.Response response) throws Throwable {
-                return response.body().string();
-            }
-        });
+                    @Override
+                    public String convertResponse(okhttp3.Response response) throws Throwable {
+                        return response.body().string();
+                    }
+                });
     }
 
     private void loadDoubanHot(boolean refresh) {
-        if (doubanLoading || doubanEnd) {
+        if (doubanLoading || (!refresh && doubanEnd)) {
             return;
         }
         doubanLoading = true;
-        int start = refresh ? 0 : doubanPage * DOUBAN_PAGE_SIZE;
+        if (refresh) {
+            doubanPage = 0;
+            doubanEnd = false;
+            seenDoubanIds.clear();
+        }
+        final int targetPage = doubanPage;
         try {
-            requestDoubanPage(start, new DoubanPageCallback() {
+            requestDoubanPage(targetPage, new DoubanPageCallback() {
                 @Override
                 public void onJson(String json) {
-                    applyDoubanData(loadHots(json), refresh);
+                    ParsedDoubanPage parsed = parseDoubanPage(json);
+                    applyDoubanData(parsed, refresh);
                 }
 
                 @Override
@@ -896,7 +938,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             requestDoubanPage(0, new DoubanPageCallback() {
                 @Override
                 public void onJson(String json) {
-                    setHeroCandidates(loadHots(json));
+                    setHeroCandidates(parseDoubanPage(json).videos);
                 }
 
                 @Override
@@ -965,7 +1007,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             return;
         }
         int count = homeHotVodAdapter.getData() == null ? 0 : homeHotVodAdapter.getData().size();
-        if (count > 0 && position >= count - 6) {
+        if (count > 0 && position >= count - 10) {
             loadDoubanHot(false);
         }
     }
@@ -981,9 +1023,9 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         }
     }
 
-    private void applyDoubanData(ArrayList<Movie.Video> videos, boolean refresh) {
+    private void applyDoubanData(ParsedDoubanPage parsed, boolean refresh) {
         doubanLoading = false;
-        if (videos == null || videos.isEmpty()) {
+        if (parsed == null || parsed.rawCount <= 0) {
             doubanEnd = true;
             homeHotVodAdapter.loadMoreEnd();
             if (refresh) {
@@ -991,41 +1033,139 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             }
             return;
         }
+        ArrayList<Movie.Video> unique = new ArrayList<>();
+        for (Movie.Video v : parsed.videos) {
+            String dedupKey = !TextUtils.isEmpty(v.doubanId) ? v.doubanId : v.name;
+            if (!TextUtils.isEmpty(dedupKey) && seenDoubanIds.add(dedupKey)) {
+                unique.add(v);
+            }
+        }
         if (refresh) {
             heroCandidates.clear();
-            heroCandidates.addAll(videos.subList(0, Math.min(DailyPick.POOL_SIZE, videos.size())));
-            homeHotVodAdapter.setNewData(videos);
+            heroCandidates.addAll(unique.subList(0, Math.min(DailyPick.POOL_SIZE, unique.size())));
+            homeHotVodAdapter.setNewData(unique);
             doubanPage = 1;
-        } else {
-            homeHotVodAdapter.addData(videos);
-            doubanPage++;
+            homeHotVodAdapter.loadMoreComplete();
+            // 首屏加载完第 0 页（电影）后自动预载第 1 页（电视剧），让首页既有电影又有电视剧且可顺畅下拉
+            loadDoubanHot(false);
+            return;
+        }
+        doubanPage++;
+        if (!unique.isEmpty()) {
+            homeHotVodAdapter.addData(unique);
         }
         homeHotVodAdapter.loadMoreComplete();
+        if (unique.isEmpty()) {
+            loadDoubanHot(false);
+        }
     }
 
-    private ArrayList<Movie.Video> loadHots(String json) {
+    private static final class ParsedDoubanPage {
+        final int rawCount;
+        final ArrayList<Movie.Video> videos;
+
+        ParsedDoubanPage(int rawCount, ArrayList<Movie.Video> videos) {
+            this.rawCount = rawCount;
+            this.videos = videos;
+        }
+    }
+
+    private static boolean isExcludedHomeCategory(String subtitle) {
+        if (subtitle == null || subtitle.isEmpty()) {
+            return false;
+        }
+        return subtitle.contains("动画")
+                || subtitle.contains("动漫")
+                || subtitle.contains("番剧")
+                || subtitle.contains("综艺")
+                || subtitle.contains("真人秀")
+                || subtitle.contains("脱口秀")
+                || subtitle.contains("纪录片");
+    }
+
+    private ParsedDoubanPage parseDoubanPage(String json) {
         ArrayList<Movie.Video> result = new ArrayList<>();
+        int rawCount = 0;
         try {
             JsonObject infoJson = new Gson().fromJson(json, JsonObject.class);
-            JsonArray array = infoJson.getAsJsonArray("data");
-            for (JsonElement ele : array) {
-                JsonObject obj = (JsonObject) ele;
-                Movie.Video vod = new Movie.Video();
-                vod.name = obj.get("title").getAsString();
-                vod.id = "msearch:" + vod.name;
-                vod.note = obj.get("rate").getAsString();
-                if (obj.has("id")) {
-                    vod.doubanId = obj.get("id").getAsString();
-                }
-                vod.director = joinArray(obj, "directors", 2);
-                vod.actor = joinArray(obj, "casts", 3);
-                vod.pic = obj.get("cover").getAsString() + "@User-Agent=" + UA.random() + "@Referer=https://www.douban.com/";                
-                result.add(vod);
+            if (infoJson == null) {
+                return new ParsedDoubanPage(0, result);
             }
-        } catch (Throwable th) {
-
+            // 优先解析 Rexxar 推荐列表（含 card_subtitle，可精准排除动画/动漫/综艺/纪录片）
+            if (infoJson.has("items") && infoJson.get("items").isJsonArray()) {
+                JsonArray array = infoJson.getAsJsonArray("items");
+                rawCount = array.size();
+                for (JsonElement ele : array) {
+                    if (!ele.isJsonObject()) continue;
+                    JsonObject obj = ele.getAsJsonObject();
+                    String title = getStringField(obj, "title");
+                    if (title.isEmpty()) continue;
+                    String subtitle = getStringField(obj, "card_subtitle");
+                    if (isExcludedHomeCategory(subtitle)) continue;
+                    Movie.Video vod = new Movie.Video();
+                    vod.name = title;
+                    vod.id = "msearch:" + vod.name;
+                    vod.doubanId = getStringField(obj, "id");
+                    if (obj.has("rating") && obj.get("rating").isJsonObject()) {
+                        JsonObject rating = obj.getAsJsonObject("rating");
+                        if (rating.has("value") && !rating.get("value").isJsonNull()) {
+                            double val = rating.get("value").getAsDouble();
+                            vod.note = val > 0 ? String.format(Locale.US, "%.1f", val) : "";
+                        }
+                    }
+                    if (!subtitle.isEmpty()) {
+                        vod.director = subtitle;
+                    }
+                    String cover = "";
+                    if (obj.has("pic") && obj.get("pic").isJsonObject()) {
+                        JsonObject picObj = obj.getAsJsonObject("pic");
+                        cover = getStringField(picObj, "normal");
+                        if (cover.isEmpty()) cover = getStringField(picObj, "large");
+                    }
+                    if (!cover.isEmpty()) {
+                        vod.pic = cover + "@User-Agent=" + UA.random() + "@Referer=https://www.douban.com/";
+                    }
+                    result.add(vod);
+                }
+                return new ParsedDoubanPage(rawCount, result);
+            }
+            // 超过 Rexxar 500 条上限后，续接 new_search_subjects 无限翻页
+            if (infoJson.has("data") && infoJson.get("data").isJsonArray()) {
+                JsonArray array = infoJson.getAsJsonArray("data");
+                rawCount = array.size();
+                for (JsonElement ele : array) {
+                    if (!ele.isJsonObject()) continue;
+                    JsonObject obj = ele.getAsJsonObject();
+                    String title = getStringField(obj, "title");
+                    if (title.isEmpty()) continue;
+                    Movie.Video vod = new Movie.Video();
+                    vod.name = title;
+                    vod.id = "msearch:" + vod.name;
+                    vod.note = getStringField(obj, "rate");
+                    vod.doubanId = getStringField(obj, "id");
+                    vod.director = joinArray(obj, "directors", 2);
+                    vod.actor = joinArray(obj, "casts", 3);
+                    String cover = getStringField(obj, "cover");
+                    if (!cover.isEmpty()) {
+                        vod.pic = cover + "@User-Agent=" + UA.random() + "@Referer=https://www.douban.com/";
+                    }
+                    result.add(vod);
+                }
+            }
+        } catch (Throwable ignored) {
         }
-        return result;
+        return new ParsedDoubanPage(rawCount, result);
+    }
+
+    private static String getStringField(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return "";
+        }
+        try {
+            return obj.get(key).getAsString();
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static String joinArray(JsonObject obj, String key, int limit) {

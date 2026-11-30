@@ -122,6 +122,6 @@ public class Spider {
     }
 
     public static Dns safeDns() {
-        return OkGoHelper.dnsOverHttps;
+        return OkGoHelper.getEffectiveDns();
     }
 }

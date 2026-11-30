@@ -337,6 +337,11 @@ public class PlayFragment extends BaseLazyFragment {
             }
 
             @Override
+            public void reportWrongSourceAndSwitch() {
+                onReportWrongSourceAndSwitch();
+            }
+
+            @Override
             public void playNext(boolean rmProgress) {
                 if (videoSegmentationURL.size() > 0) {
                     for (int i=0; i<videoSegmentationURL.size()-1; i++) {
@@ -751,24 +756,58 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void playUrl(String url, HashMap<String, String> headers) {
-        if (!Hawk.get(HawkConfig.VIDEO_PURIFY, true)) {
+        if (url == null) {
+            startPlayUrl(null, headers);
+            return;
+        }
+        int playerType = PlaybackCompatProfile.PLAYER_EXO_HW;
+        if (mVodPlayerCfg != null) {
+            playerType = PlayerHelper.availablePlayerType(
+                    mVodPlayerCfg.optInt("pl", PlaybackCompatProfile.PLAYER_EXO_HW));
+        }
+
+        // 1. Exo 硬解 / Exo 软解：注册 sourceKey 上下文后直通 WarmMediaDataSource，
+        //    零拷贝复用探源缓存的清单 / Key / 首片共享流，并由 WarmMediaDataSource 透明完成 PlaylistFilter 去广告。
+        if (playerType == PlaybackCompatProfile.PLAYER_EXO_HW
+                || playerType == PlaybackCompatProfile.PLAYER_EXO_SW) {
+            com.github.tvbox.osc.util.stream.WarmMediaCache.get().registerContext(url, sourceKey, false);
             startPlayUrl(url, headers);
             return;
         }
-        if (!url.contains("://127.0.0.1/") && !url.contains(".m3u8")) {
+
+        // 2. 外部播放器或未开启去广告或非 HLS：直传原始地址
+        if (playerType >= 10
+                || !Hawk.get(HawkConfig.VIDEO_PURIFY, true)
+                || (!url.contains("://127.0.0.1/") && !url.contains(".m3u8"))) {
             startPlayUrl(url, headers);
             return;
         }
+
+        // 3. 系统播放器（AndroidMediaPlayer）兜底去广告：优先复用 WarmMediaCache 写入 token 化 RemoteServer
+        com.github.tvbox.osc.util.stream.WarmMediaCache.WarmEntry warmed =
+                com.github.tvbox.osc.util.stream.WarmMediaCache.get().getWarmed(url, false);
+        if (warmed != null && warmed.bytes != null && warmed.bytes.length > 0) {
+            String content = new String(warmed.bytes, java.nio.charset.StandardCharsets.UTF_8);
+            if (content.trim().startsWith("#EXTM3U") && !content.contains("#EXT-X-STREAM-INF:")) {
+                String purified = M3U8.purify(warmed.finalUrl, content, sourceKey, false);
+                if (purified != null) {
+                    String token = RemoteServer.putM3u8Content(purified);
+                    startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8?id=" + token, headers);
+                    return;
+                }
+                startPlayUrl(url, headers);
+                return;
+            }
+        }
+
         OkGo.getInstance().cancelTag("m3u8-1");
         OkGo.getInstance().cancelTag("m3u8-2");
-        //remove ads in m3u8
         HttpHeaders hheaders = new HttpHeaders();
         if (headers != null) {
             for (Map.Entry<String, String> s : headers.entrySet()) {
                 hheaders.put(s.getKey(), s.getValue());
             }
         }
-
 
         OkGo.<String>get(url)
                 .tag("m3u8-1")
@@ -777,81 +816,55 @@ public class PlayFragment extends BaseLazyFragment {
                     @Override
                     public void onSuccess(Response<String> response) {
                         String content = response.body();
-                        if (!content.startsWith("#EXTM3U")) {
+                        if (content == null || !content.trim().startsWith("#EXTM3U")) {
                             startPlayUrl(url, headers);
                             return;
                         }
-
-                        String[] lines = null;
-                        if (content.contains("\r\n"))
-                            lines = content.split("\r\n", 10);
-                        else
-                            lines = content.split("\n", 10);
-                        String forwardurl = "";
-                        boolean dealedFirst = false;
-                        for (String line : lines) {
-                            if (!"".equals(line) && line.charAt(0) != '#') {
-                                if (dealedFirst) {
-                                    //跳转行后还有内容，说明不需要跳转
-                                    forwardurl = "";
-                                    break;
-                                }
-                                if (line.endsWith(".m3u8") || line.contains(".m3u8?")) {
-                                    if (line.startsWith("http://") || line.startsWith("https://")) {
-                                        forwardurl = line;
-                                    } else if (line.charAt(0) == '/') {
-                                        int ifirst = url.indexOf('/', 9);//skip https://, http://
-                                        forwardurl = url.substring(0, ifirst) + line;
-                                    } else {
-                                        int ilast = url.lastIndexOf('/');
-                                        forwardurl = url.substring(0, ilast + 1) + line;
-                                    }
-                                }
-                                dealedFirst = true;
-                            }
-                        }
-                        if ("".equals(forwardurl)) {
-                            int ilast = url.lastIndexOf('/');
-
-                            RemoteServer.m3u8Content = M3U8.purify(url.substring(0, ilast + 1), content);
-                            if (RemoteServer.m3u8Content == null)
+                        if (content.contains("#EXT-X-STREAM-INF:")) {
+                            boolean syncTracks = com.github.tvbox.osc.util.hls.PlaylistFilter.hasSynchronizedTracks(content);
+                            String forwardUrl = com.github.tvbox.osc.util.StreamProbe.selectBestVariantUri(content, url);
+                            if (forwardUrl == null || forwardUrl.isEmpty() || syncTracks) {
                                 startPlayUrl(url, headers);
-                            else {
-                                startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8", headers);
-                                //Toast.makeText(getContext(), "已移除视频广告", Toast.LENGTH_SHORT).show();
+                                return;
                             }
+                            final String finalForward = forwardUrl;
+                            OkGo.<String>get(finalForward)
+                                    .tag("m3u8-2")
+                                    .headers(hheaders)
+                                    .execute(new AbsCallback<String>() {
+                                        @Override
+                                        public void onSuccess(Response<String> resp2) {
+                                            String subContent = resp2.body();
+                                            String purified = M3U8.purify(finalForward, subContent, sourceKey, false);
+                                            if (purified == null) {
+                                                startPlayUrl(finalForward, headers);
+                                            } else {
+                                                String token = RemoteServer.putM3u8Content(purified);
+                                                startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8?id=" + token, headers);
+                                            }
+                                        }
+
+                                        @Override
+                                        public String convertResponse(okhttp3.Response response) throws Throwable {
+                                            return response.body().string();
+                                        }
+
+                                        @Override
+                                        public void onError(Response<String> response) {
+                                            super.onError(response);
+                                            startPlayUrl(url, headers);
+                                        }
+                                    });
                             return;
                         }
-                        final String finalforwardurl = forwardurl;
-                        OkGo.<String>get(forwardurl)
-                                .tag("m3u8-2")
-                                .headers(hheaders)
-                                .execute(new AbsCallback<String>() {
-                                    @Override
-                                    public void onSuccess(Response<String> response) {
-                                        String content = response.body();
-                                        int ilast = finalforwardurl.lastIndexOf('/');
-                                        RemoteServer.m3u8Content = M3U8.purify(finalforwardurl.substring(0, ilast + 1), content);
 
-                                        if (RemoteServer.m3u8Content == null)
-                                            startPlayUrl(finalforwardurl, headers);
-                                        else {
-                                            startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8", headers);
-                                            //Toast.makeText(getContext(), "已移除视频广告", Toast.LENGTH_SHORT).show();
-                                        }
-                                    }
-
-                                    @Override
-                                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                                        return response.body().string();
-                                    }
-
-                                    @Override
-                                    public void onError(Response<String> response) {
-                                        super.onError(response);
-                                        startPlayUrl(url, headers);
-                                    }
-                                });
+                        String purified = M3U8.purify(url, content, sourceKey, false);
+                        if (purified == null) {
+                            startPlayUrl(url, headers);
+                        } else {
+                            String token = RemoteServer.putM3u8Content(purified);
+                            startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8?id=" + token, headers);
+                        }
                     }
 
                     @Override
@@ -1149,6 +1162,9 @@ public class PlayFragment extends BaseLazyFragment {
         sourceBean = ApiConfig.get().getSource(sourceKey);
         siteCandidates.clear();
         siteCandidates.addAll(PlaybackCandidates.get(bundle.getString(PlaybackCandidates.EXTRA_TOKEN, null)));
+        if (mController != null) {
+            mController.setSwitchSourceVisible(!siteCandidates.isEmpty());
+        }
         triedFlags.clear();
         playSwitched = false;
         failoverCandidate = null;
@@ -1505,7 +1521,12 @@ public class PlayFragment extends BaseLazyFragment {
                 mController.updatePlayerCfgView();
             }
             showSwitchToast(reason + "，自动切换为「" + next.displayLabel() + "」");
-            startPlayUrl(currentPlayUrl, currentPlayHeaders);
+            if (next.playerType == PlaybackCompatProfile.PLAYER_SYSTEM
+                    && !currentPlayUrl.contains("://127.0.0.1/")) {
+                playUrl(currentPlayUrl, currentPlayHeaders);
+            } else {
+                startPlayUrl(currentPlayUrl, currentPlayHeaders);
+            }
             return true;
         } catch (Throwable th) {
             LOG.e("tryCompatDowngrade failed: " + th.getMessage());
@@ -1537,8 +1558,13 @@ public class PlayFragment extends BaseLazyFragment {
 
     private void recordFailure() {
         SiteQualityStore.recordFailure(sourceKey);
-        if (mVodInfo != null && mVodInfo.playFlag != null) {
-            SiteQualityStore.recordFailure(SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag));
+        if (mVodInfo != null) {
+            if (mVodInfo.name != null) {
+                SiteQualityStore.setBack(mVodInfo.name, sourceKey);
+            }
+            if (mVodInfo.playFlag != null) {
+                SiteQualityStore.recordFailure(SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag));
+            }
         }
     }
 
@@ -1600,17 +1626,42 @@ public class PlayFragment extends BaseLazyFragment {
         return false;
     }
 
+    /** 用户在播控栏点击「播错了」：将当前作品的错配记录写入本机排除库（不惩罚该站全局熔断）并立即切下一候选站 */
+    private void onReportWrongSourceAndSwitch() {
+        if (mVodInfo == null || !isAdded()) return;
+        if (sourceKey != null && mVodInfo.id != null) {
+            com.github.tvbox.osc.util.WorkExclusionStore.excludeForWork(mVodInfo.name, sourceKey, mVodInfo.id);
+        }
+        if (mController != null) {
+            mController.setSwitchSourceVisible(!siteCandidates.isEmpty());
+        }
+        if (tryNextSite()) {
+            showSwitchToast("已标记本片错配，正在切换其他源");
+        } else {
+            showSwitchToast("已标记本片错配，暂无更多候选源，请返回重新搜索");
+        }
+    }
+
     private boolean tryNextSite() {
         while (!siteCandidates.isEmpty()) {
             PlaybackCandidates.Candidate c = siteCandidates.remove(0);
+            if (mController != null) {
+                mController.setSwitchSourceVisible(!siteCandidates.isEmpty());
+            }
             SourceBean bean = ApiConfig.get().getSource(c.sourceKey);
             if (bean == null || c.sourceKey.equals(sourceKey)) continue;
+            if (mVodInfo != null && com.github.tvbox.osc.util.WorkExclusionStore.isExcluded(mVodInfo.name, c.sourceKey, c.id)) {
+                continue;
+            }
             failoverCandidate = c;
-            setTip("当前站点无法播放，正在尝试「" + bean.getName() + "」", true, false);
+            setTip("正在尝试「" + bean.getName() + "」", true, false);
             mHandler.removeMessages(MSG_SITE_TIMEOUT);
             mHandler.sendEmptyMessageDelayed(MSG_SITE_TIMEOUT, SITE_DETAIL_TIMEOUT_MS);
             sourceViewModel.getDetail(c.sourceKey, c.id);
             return true;
+        }
+        if (mController != null) {
+            mController.setSwitchSourceVisible(false);
         }
         return false;
     }
@@ -1642,9 +1693,11 @@ public class PlayFragment extends BaseLazyFragment {
         info.sourceKey = c.sourceKey;
         if (info.seriesMap == null || info.seriesMap.isEmpty()) return false;
         LineOrder.apply(info, c.sourceKey);
+        List<String> curNames = episodeNames(cur);
         for (VodInfo.VodSeriesFlag flag : info.seriesFlags) {
             List<VodInfo.VodSeries> list = info.seriesMap.get(flag.name);
-            int idx = SourceRanker.alignEpisode(episodeNames(list), curName, curIdx, cur.size());
+            int idx = com.github.tvbox.osc.util.EpisodeMatcher.alignEpisode(
+                    mVodInfo.name, curNames, info.name, episodeNames(list), curName, curIdx, cur.size());
             if (idx < 0) continue;
             info.playFlag = flag.name;
             setEpisode(info, idx, list.size());

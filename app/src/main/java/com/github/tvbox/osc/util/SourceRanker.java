@@ -50,14 +50,9 @@ public final class SourceRanker {
         return sb.toString();
     }
 
-    /** 片名匹配度：2=完全一致，1=互相包含，0=其他 */
+    /** 片名匹配度：2=完全一致（同季），1=包含/兼容，0=其他或串季 */
     public static int titleMatch(String query, String title) {
-        String q = normalize(query);
-        String t = normalize(title);
-        if (q.isEmpty() || t.isEmpty()) return 0;
-        if (q.equals(t)) return 2;
-        if (t.contains(q) || (t.length() >= 2 && q.contains(t))) return 1;
-        return 0;
+        return EpisodeMatcher.titleMatchScore(query, title);
     }
 
     /** 按半衰期计算的时间衰减系数 */
@@ -155,28 +150,10 @@ public final class SourceRanker {
     private static final Pattern NUMBER = Pattern.compile("\\d+");
 
     /**
-     * 换线路或换站点后，在新的剧集列表里找到“同一集”。
-     * 依次按：集名完全一致 → 集名中的数字一致 → 原下标（集数相同或新列表足够长）。找不到返回 -1。
+     * 换线路或换站点后，在新的剧集列表里找到“同一集”（委托至 {@link EpisodeMatcher}）。
      */
     public static int alignEpisode(List<String> names, String currentName, int currentIndex, int currentTotal) {
-        if (names == null || names.isEmpty()) return -1;
-        String cur = normalize(currentName);
-        if (!cur.isEmpty()) {
-            for (int i = 0; i < names.size(); i++) {
-                if (cur.equals(normalize(names.get(i)))) return i;
-            }
-        }
-        String num = firstNumber(currentName);
-        if (num != null && currentTotal > 1) {
-            int target = Integer.parseInt(num);
-            for (int i = 0; i < names.size(); i++) {
-                String n = firstNumber(names.get(i));
-                if (n != null && Integer.parseInt(n) == target) return i;
-            }
-        }
-        if (currentTotal <= 1 && names.size() >= 1) return 0;
-        if (currentIndex >= 0 && currentIndex < names.size()) return currentIndex;
-        return -1;
+        return EpisodeMatcher.alignEpisode(names, currentName, currentIndex, currentTotal);
     }
 
     private static String firstNumber(String s) {

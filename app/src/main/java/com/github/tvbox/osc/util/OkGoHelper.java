@@ -6,6 +6,8 @@ import static okhttp3.ConnectionSpec.MODERN_TLS;
 import static okhttp3.ConnectionSpec.RESTRICTED_TLS;
 import com.github.catvod.net.SSLCompat;
 import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.util.net.FakeIpFallbackInterceptor;
+import com.github.tvbox.osc.util.net.PublicNetworkDns;
 
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.https.HttpsUtils;
@@ -28,6 +30,7 @@ import javax.net.ssl.SSLSocketFactory;
 
 import okhttp3.Cache;
 import okhttp3.ConnectionSpec;
+import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.dnsoverhttps.DnsOverHttps;
@@ -66,6 +69,7 @@ public class OkGoHelper {
             loggingInterceptor.setColorLevel(Level.OFF);
         }
         builder.addInterceptor(loggingInterceptor);
+        builder.addInterceptor(new FakeIpFallbackInterceptor(getPublicNetworkDns()));
         builder.connectionSpecs(getConnectionSpec());
         builder.retryOnConnectionFailure(true);
         builder.followRedirects(true);
@@ -77,12 +81,29 @@ public class OkGoHelper {
         } catch (Throwable th) {
             th.printStackTrace();
         }
-        builder.dns(dnsOverHttps);
+        builder.dns(getEffectiveDns());
 
         ExoMediaSourceHelper.getInstance(App.getInstance()).setOkClient(builder.build());
     }
 
     public static DnsOverHttps dnsOverHttps = null;
+    private static volatile PublicNetworkDns publicNetworkDns = null;
+
+    public static PublicNetworkDns getPublicNetworkDns() {
+        if (publicNetworkDns == null) {
+            synchronized (OkGoHelper.class) {
+                if (publicNetworkDns == null) {
+                    Dns base = (dnsOverHttps != null && dnsOverHttps.url() != null) ? dnsOverHttps : Dns.SYSTEM;
+                    publicNetworkDns = PublicNetworkDns.createDefault(base);
+                }
+            }
+        }
+        return publicNetworkDns;
+    }
+
+    public static Dns getEffectiveDns() {
+        return getPublicNetworkDns();
+    }
 
     public static ArrayList<String> dnsHttpsList = new ArrayList<>();
 
@@ -144,6 +165,8 @@ public class OkGoHelper {
         OkHttpClient dohClient = builder.build();
         String dohUrl = getDohUrl(Hawk.get(HawkConfig.DOH_URL, 0));
         dnsOverHttps = new DnsOverHttps.Builder().client(dohClient).url(dohUrl.isEmpty() ? null : HttpUrl.get(dohUrl)).build();
+        Dns base = dohUrl.isEmpty() ? Dns.SYSTEM : dnsOverHttps;
+        publicNetworkDns = PublicNetworkDns.createDefault(base);
     }
 
     static OkHttpClient defaultClient = null;
@@ -174,10 +197,11 @@ public class OkGoHelper {
         //builder.retryOnConnectionFailure(false);
         builder.connectionSpecs(getConnectionSpec());
         builder = builder.addInterceptor(loggingInterceptor)
+                .addInterceptor(new FakeIpFallbackInterceptor(getPublicNetworkDns()))
                 .readTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
                 .writeTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
                 .connectTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
-                .dns(dnsOverHttps);
+                .dns(getEffectiveDns());
         try {
             setOkHttpSsl(builder);
         } catch (Throwable th) {

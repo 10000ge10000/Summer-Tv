@@ -13,6 +13,7 @@ import androidx.media3.common.util.Util;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
@@ -30,12 +31,11 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.extractor.ts.TsExtractor;
 
 import com.github.tvbox.osc.util.FileUtils;
-import com.google.androidx.media3.exoplayer.ext.okhttp.OkHttpDataSource;
 
 import java.io.File;
-import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.util.HashMap;
 import java.util.Map;
 
 import okhttp3.OkHttpClient;
@@ -46,9 +46,8 @@ public final class ExoMediaSourceHelper {
 
     private final String mUserAgent;
     private final Context mAppContext;
-    private OkHttpDataSource.Factory mHttpDataSourceFactory;
-    private OkHttpDataSource.Factory mHttpDataSourceFactoryNoProxy;
-    private OkHttpClient mOkClient = null;
+    private volatile OkHttpClient mOkClient = null;
+    private volatile OkHttpClient mCurrentOkClient = null;
     private Cache mCache;
 
     @SuppressLint("UnsafeOptInUsageError")
@@ -77,12 +76,14 @@ public final class ExoMediaSourceHelper {
 
     @SuppressLint("UnsafeOptInUsageError")
     private static synchronized ExtractorsFactory getExtractorsFactory() {
-        return new DefaultExtractorsFactory().setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS).setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 3);
-
+        return new DefaultExtractorsFactory()
+                .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
+                .setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 3);
     }
 
     public void setOkClient(OkHttpClient client) {
         mOkClient = client;
+        mCurrentOkClient = client;
     }
 
     public MediaSource getMediaSource(String uri) {
@@ -111,29 +112,23 @@ public final class ExoMediaSourceHelper {
             return new RtspMediaSource.Factory().createMediaSource(MediaItem.fromUri(contentUri));
         }
         int contentType = inferContentType(uri);
-        DataSource.Factory factory;
-        if (isCache) {
-            factory = getCacheDataSourceFactory();
-        } else {
-            factory = getDataSourceFactory();
-        }
-        if (mHttpDataSourceFactory != null) {
-            setHeaders(headers);
-        }
+        HttpDataSource.Factory httpFactory = createHttpDataSourceFactory(headers);
+        DataSource.Factory factory = isCache
+                ? getCacheDataSourceFactory(httpFactory)
+                : getDataSourceFactory(httpFactory);
+
         if (errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
-            MediaItem.Builder builder = new MediaItem.Builder().setUri(uri);
-            builder.setMimeType(MimeTypes.APPLICATION_M3U8);
-            return new DefaultMediaSourceFactory(getDataSourceFactory(), getExtractorsFactory()).createMediaSource(getMediaItem(uri, errorCode));
+            return new DefaultMediaSourceFactory(getDataSourceFactory(httpFactory), getExtractorsFactory())
+                    .createMediaSource(getMediaItem(uri, errorCode));
         }
         switch (contentType) {
             case C.TYPE_DASH:
                 return new DashMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(contentUri));
             case C.TYPE_HLS:
-                return new HlsMediaSource.Factory(mHttpDataSourceFactory)
+                return new HlsMediaSource.Factory(httpFactory)
                         .setAllowChunklessPreparation(true)
                         .setExtractorFactory(new MyHlsExtractorFactory())
                         .createMediaSource(MediaItem.fromUri(contentUri));
-            //return new HlsMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(contentUri));
             default:
             case C.TYPE_OTHER:
                 return new ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(contentUri));
@@ -153,72 +148,59 @@ public final class ExoMediaSourceHelper {
     }
 
     @SuppressLint("UnsafeOptInUsageError")
-    private DataSource.Factory getCacheDataSourceFactory() {
+    private DataSource.Factory getCacheDataSourceFactory(HttpDataSource.Factory httpFactory) {
         if (mCache == null) {
             mCache = newCache();
         }
         return new CacheDataSource.Factory()
                 .setCache(mCache)
-                .setUpstreamDataSourceFactory(getDataSourceFactory())
+                .setUpstreamDataSourceFactory(getDataSourceFactory(httpFactory))
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
     }
 
     @SuppressLint("UnsafeOptInUsageError")
     private Cache newCache() {
         return new SimpleCache(
-                new File(FileUtils.getExternalCachePath(), "exo-video-cache"),//缓存目录
-                new LeastRecentlyUsedCacheEvictor(512 * 1024 * 1024),//缓存大小，默认512M，使用LRU算法实现
+                new File(FileUtils.getExternalCachePath(), "exo-video-cache"),
+                new LeastRecentlyUsedCacheEvictor(512 * 1024 * 1024),
                 new StandaloneDatabaseProvider(mAppContext));
     }
 
-    /**
-     * Returns a new DataSource factory.
-     *
-     * @return A new DataSource factory.
-     */
-    private DataSource.Factory getDataSourceFactory() {
-        return new DefaultDataSource.Factory(mAppContext, getHttpDataSourceFactory());
+    private DataSource.Factory getDataSourceFactory(HttpDataSource.Factory httpFactory) {
+        return new DefaultDataSource.Factory(mAppContext, httpFactory);
     }
 
-    /**
-     * Returns a new HttpDataSource factory.
-     *
-     * @return A new HttpDataSource factory.
-     */
+    /** 按本次播放请求独立构造 WarmMediaDataSource.Factory，消除跨视频 User-Agent / Header 污染。 */
     @SuppressLint("UnsafeOptInUsageError")
-    private DataSource.Factory getHttpDataSourceFactory() {
-        if (mHttpDataSourceFactory == null) {
-            mHttpDataSourceFactory = new OkHttpDataSource.Factory(mOkClient)
-                    .setUserAgent(mUserAgent)/*
-                    .setAllowCrossProtocolRedirects(true)*/;
-            mHttpDataSourceFactoryNoProxy = mHttpDataSourceFactory;
+    private HttpDataSource.Factory createHttpDataSourceFactory(Map<String, String> headers) {
+        OkHttpClient client = mCurrentOkClient != null ? mCurrentOkClient : mOkClient;
+        if (client == null) {
+            client = new OkHttpClient();
         }
-        return mHttpDataSourceFactory;
-    }
-
-    @SuppressLint("UnsafeOptInUsageError")
-    private void setHeaders(Map<String, String> headers) {
-        if (headers != null && headers.size() > 0) {
-            //如果发现用户通过header传递了UA，则强行将HttpDataSourceFactory里面的userAgent字段替换成用户的
-            if (headers.containsKey("User-Agent")) {
-                String value = headers.remove("User-Agent");
-                if (!TextUtils.isEmpty(value)) {
-                    try {
-                        Field userAgentField = mHttpDataSourceFactory.getClass().getDeclaredField("userAgent");
-                        userAgentField.setAccessible(true);
-                        userAgentField.set(mHttpDataSourceFactory, value.trim());
-                    } catch (Exception e) {
-                        //ignore
+        String ua = mUserAgent;
+        Map<String, String> cleaned = null;
+        if (headers != null && !headers.isEmpty()) {
+            cleaned = new HashMap<>(headers.size());
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                String k = entry.getKey();
+                String v = entry.getValue();
+                if (k == null || v == null) continue;
+                String trimmed = v.trim();
+                if ("User-Agent".equalsIgnoreCase(k)) {
+                    if (!TextUtils.isEmpty(trimmed)) {
+                        ua = trimmed;
                     }
+                } else {
+                    cleaned.put(k, trimmed);
                 }
             }
-            for (String k : headers.keySet()) {
-                String v = headers.get(k);
-                if (v != null)
-                    headers.put(k, v.trim());
-            }
-            mHttpDataSourceFactory.setDefaultRequestProperties(headers);
         }
+        WarmMediaDataSource.Factory factory = new WarmMediaDataSource.Factory(client)
+                .setUserAgent(ua);
+        if (cleaned != null && !cleaned.isEmpty()) {
+            factory.setDefaultRequestProperties(cleaned);
+        }
+        return factory;
     }
 
     public void setCache(Cache cache) {
@@ -226,11 +208,12 @@ public final class ExoMediaSourceHelper {
     }
 
     public void setSocksProxy(String server, int port) {
+        if (mOkClient == null) return;
         Proxy proxy = new Proxy(Proxy.Type.SOCKS, new InetSocketAddress(server, port));
-        mHttpDataSourceFactory = new OkHttpDataSource.Factory(mOkClient.newBuilder().proxy(proxy).build())
-                .setUserAgent(mUserAgent);
+        mCurrentOkClient = mOkClient.newBuilder().proxy(proxy).build();
     }
+
     public void clearSocksProxy() {
-        mHttpDataSourceFactory = mHttpDataSourceFactoryNoProxy;
+        mCurrentOkClient = mOkClient;
     }
 }

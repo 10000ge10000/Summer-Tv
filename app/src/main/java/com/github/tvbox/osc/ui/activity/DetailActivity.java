@@ -1020,6 +1020,7 @@ public class DetailActivity extends BaseActivity {
         final java.util.concurrent.ConcurrentHashMap<String, StreamProbe.Result> probeResults =
                 new java.util.concurrent.ConcurrentHashMap<>();
         final java.util.concurrent.atomic.AtomicInteger remaining = new java.util.concurrent.atomic.AtomicInteger(snapshot.size());
+        final String lineProbeGroupId = "detail-" + System.nanoTime();
 
         for (final VodInfo.VodSeriesFlag flag : snapshot) {
             pool.execute(() -> {
@@ -1031,25 +1032,28 @@ public class DetailActivity extends BaseActivity {
                         return;
                     }
                     String url = list.get(0).url;
-                    StreamProbe.Result r = StreamProbe.probeUrl(url, null, cancelled);
+                    StreamProbe.Result r = StreamProbe.probeUrl(
+                            url, null, targetSourceKey, StreamProbe.ProbeMode.WARM_SHARE, lineProbeGroupId, cancelled);
                     if (!cancelled.get()) {
                         probeResults.put(flag.name, r.withFlag(flag.name));
                         if (r.isPlayable()) {
-                            SiteQualityStore.recordProbeSuccess(SiteQualityStore.lineKey(targetSourceKey, flag.name), r.latencyMs);
+                            SiteQualityStore.recordProbeSuccess(
+                                    SiteQualityStore.lineKey(targetSourceKey, flag.name), r.latencyMs, r.quality);
                         } else if (r.status == StreamProbe.Status.FAILED) {
                             SiteQualityStore.recordProbeFailure(SiteQualityStore.lineKey(targetSourceKey, flag.name));
                         }
                     }
                 } finally {
                     if (remaining.decrementAndGet() == 0 && !cancelled.get()) {
-                        runOnUiThread(() -> applyLineProbeResults(targetInfo, probeResults));
+                        runOnUiThread(() -> applyLineProbeResults(targetInfo, probeResults, lineProbeGroupId));
                     }
                 }
             });
         }
     }
 
-    private void applyLineProbeResults(VodInfo targetInfo, java.util.Map<String, StreamProbe.Result> results) {
+    private void applyLineProbeResults(VodInfo targetInfo, java.util.Map<String, StreamProbe.Result> results,
+                                       String lineProbeGroupId) {
         if (isFinishing() || vodInfo != targetInfo || results == null || results.isEmpty()) return;
         List<VodInfo.VodSeriesFlag> playable = new ArrayList<>();
         List<VodInfo.VodSeriesFlag> unverifiable = new ArrayList<>();
@@ -1061,15 +1065,24 @@ public class DetailActivity extends BaseActivity {
                 playable.add(f);
             }
         }
-        // 至少有一条实测可播线路时，隐藏已确认失败的死线，并按延迟升序排列
-        if (playable.isEmpty()) return;
+        // 至少有一条实测可播线路时，隐藏已确认失败的死线，并按「高清档位优先 → 延迟升序」排列
+        if (playable.isEmpty()) {
+            com.github.tvbox.osc.util.stream.WarmMediaCache.get().cancelGroupExcept(lineProbeGroupId, null);
+            return;
+        }
         java.util.Collections.sort(playable, (a, b) -> {
             StreamProbe.Result ra = results.get(a.name);
             StreamProbe.Result rb = results.get(b.name);
+            int qa = ra == null || ra.quality == null ? 1 : ra.quality.tier.rank;
+            int qb = rb == null || rb.quality == null ? 1 : rb.quality.tier.rank;
+            if (qa != qb) return Integer.compare(qb, qa);
             long la = ra == null ? Long.MAX_VALUE : ra.latencyMs;
             long lb = rb == null ? Long.MAX_VALUE : rb.latencyMs;
             return Long.compare(la, lb);
         });
+        StreamProbe.Result winner = results.get(playable.get(0).name);
+        com.github.tvbox.osc.util.stream.WarmMediaCache.get()
+                .cancelGroupExcept(lineProbeGroupId, winner == null ? null : winner.warmedSegmentUrl);
         ArrayList<VodInfo.VodSeriesFlag> filteredFlags = new ArrayList<>(playable);
         filteredFlags.addAll(unverifiable);
         java.util.LinkedHashMap<String, List<VodInfo.VodSeries>> filteredMap = new java.util.LinkedHashMap<>();

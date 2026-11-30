@@ -357,6 +357,21 @@ public class SourceViewModel extends ViewModel {
         if (activeCategoryExecutor != null) activeCategoryExecutor.shutdownNow();
         if (activeCategoryTimeout != null) activeCategoryTimeout.cancel(false);
         OkGo.getInstance().cancelTag(listRequestTag);
+        if (com.github.tvbox.osc.util.DoubanCatalog.isDoubanSort(sortData)) {
+            com.github.tvbox.osc.util.DoubanCatalog.fetchPage(listRequestTag, sortData, page,
+                    new com.github.tvbox.osc.util.DoubanCatalog.PageCallback() {
+                        @Override
+                        public void onSuccess(AbsXml data) {
+                            postListResult(requestSerial, data);
+                        }
+
+                        @Override
+                        public void onError(boolean timeout) {
+                            postListError(requestSerial, timeout);
+                        }
+                    });
+            return;
+        }
         SourceBean homeSourceBean = ApiConfig.get().getHomeSourceBean();
         if (homeSourceBean == null || sortData == null || TextUtils.isEmpty(sortData.id)) {
             postListError(requestSerial, false);
@@ -485,7 +500,7 @@ public class SourceViewModel extends ViewModel {
     private static final int MAX_RECOMMENDATION_SOURCE_CATEGORIES = 8;
 
     private void getMovieRecommendations(SourceBean source, List<String> categoryIds, int page, long requestSerial) {
-        if (page != 1) {
+        if (page < 1) {
             postListResult(requestSerial, MovieRecommendationMerger.merge(Collections.emptyMap()));
             return;
         }
@@ -527,7 +542,12 @@ public class SourceViewModel extends ViewModel {
             if (successes.get() == 0 && httpSuccesses.get() == 0) {
                 postListError(requestSerial, remaining.get() > 0);
             } else {
-                postListResult(requestSerial, MovieRecommendationMerger.merge(results));
+                AbsXml merged = MovieRecommendationMerger.merge(results);
+                if (merged != null && merged.movie != null && merged.movie.videoList != null && !merged.movie.videoList.isEmpty()) {
+                    merged.movie.page = page;
+                    merged.movie.pagecount = Math.max(page + 1, 99);
+                }
+                postListResult(requestSerial, merged);
             }
         };
 
@@ -551,7 +571,7 @@ public class SourceViewModel extends ViewModel {
                         .tag(listRequestTag)
                         .params("ac", "detail")
                         .params("t", categoryId)
-                        .params("pg", 1)
+                        .params("pg", page)
                         .execute(new AbsCallback<AbsXml>() {
                             @Override
                             public AbsXml convertResponse(okhttp3.Response response) throws Throwable {

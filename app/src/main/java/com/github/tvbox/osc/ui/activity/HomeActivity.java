@@ -276,7 +276,7 @@ public class HomeActivity extends BaseActivity {
                             && ((GridFragment) baseLazyFragment).hasFilters()) {// 弹出当前子分类筛选
                         ((GridFragment) baseLazyFragment).showFilter();
                     } else if (baseLazyFragment instanceof UserFragment) {
-                        showSiteSwitch();
+                        ((UserFragment) baseLazyFragment).scrollToTop();
                     }
                 }
             }
@@ -470,24 +470,28 @@ public class HomeActivity extends BaseActivity {
     }
 
     private List<MovieSort.SortData> buildHomeCategories(List<MovieSort.SortData> rawCategories) {
+        // 顶栏核心分类（电影 / 剧集 / 综艺 / 动漫 / 纪录片）默认走豆瓣高质量解耦片库，支持全子分类无限翻页
+        List<MovieSort.SortData> categories = new ArrayList<>(
+                com.github.tvbox.osc.util.DoubanCatalog.buildCategories(getString(R.string.app_home)));
         SourceBean homeSource = ApiConfig.get().getHomeSourceBean();
-        if (homeSource == null) {
-            return DefaultConfig.adjustSort(null, rawCategories, true);
+        if (homeSource != null && rawCategories != null && !rawCategories.isEmpty()) {
+            List<MovieSort.SortData> filtered = new ArrayList<>();
+            List<String> configuredNames = homeSource.getCategories();
+            for (MovieSort.SortData category : rawCategories) {
+                if (category == null || (configuredNames != null && !configuredNames.isEmpty()
+                        && !configuredNames.contains(category.name))) continue;
+                if (category.filters == null) category.filters = new ArrayList<>();
+                filtered.add(category);
+            }
+            List<MovieSort.SortData> grouped = CategoryOrganizer.organize(filtered);
+            for (MovieSort.SortData g : grouped) {
+                if (g != null && "短剧".equals(g.name)) {
+                    categories.add(g);
+                    break;
+                }
+            }
         }
-        List<MovieSort.SortData> filtered = new ArrayList<>();
-        List<String> configuredNames = homeSource.getCategories();
-        for (MovieSort.SortData category : rawCategories) {
-            if (category == null || (configuredNames != null && !configuredNames.isEmpty()
-                    && !configuredNames.contains(category.name))) continue;
-            if (category.filters == null) category.filters = new ArrayList<>();
-            filtered.add(category);
-        }
-        List<MovieSort.SortData> grouped = new ArrayList<>(CategoryOrganizer.organize(filtered));
-        if (!grouped.isEmpty()) {
-            grouped.add(0, new MovieSort.SortData("my0", getString(R.string.app_home)));
-            return grouped;
-        }
-        return DefaultConfig.adjustSort(homeSource.getKey(), rawCategories, true);
+        return categories;
     }
 
     private boolean dataInitOk = false;
@@ -529,7 +533,17 @@ public class HomeActivity extends BaseActivity {
         mGridView.requestFocus();
 
         if (dataInitOk && jarInitOk) {
-            sourceViewModel.getSort(ApiConfig.get().getHomeSourceBean().getKey());
+            com.github.tvbox.osc.util.AutoCatalogSourceSelector.selectBestAsync(best -> {
+                if (isFinishing() || isDestroyed()) return;
+                SourceBean target = best != null ? best : ApiConfig.get().getHomeSourceBean();
+                if (target != null && target.getKey() != null) {
+                    sourceViewModel.getSort(target.getKey());
+                } else {
+                    showSuccess();
+                    sortAdapter.setNewData(buildHomeCategories(new ArrayList<>()));
+                    initViewPager(null);
+                }
+            });
             if (hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
                 LOG.e("有");
             } else {
@@ -1188,14 +1202,7 @@ public class HomeActivity extends BaseActivity {
         if (topHide < 0)
             return false;
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
-                showSiteSwitch();
-            }
-//            if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN) {
-//                if () {
-//
-//                }
-//            }
+            // 启动已自动优选列表源且播放全站智能优选，不再通过菜单键弹出手动切源弹窗
         } else if (event.getAction() == KeyEvent.ACTION_UP) {
 
         }

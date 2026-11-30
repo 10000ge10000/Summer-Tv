@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "global": {
+    "mainShare": 0.80,
+    "maxDropRatio": 0.15,
+    "maxRunSeconds": 90.0,
+    "defaultForeignMaxSec": 60.0,
+    "fingerprintTolerance": 0.04
+  },
+  "sites": [
+    {
+      "sourceKey": "bfzy",
+      "hostKeywords": ["bfzy", "bfengbf", "baofeng"],
+      "adPaths": ["/video/adjump/"],
+      "fingerprints": [],
+      "excludedRecordIds": []
+    },
+    {
+      "sourceKey": "dyttzy",
+      "hostKeywords": ["dytt", "dianyingtiantang", "vipdytt"],
+      "adPaths": ["/video/adjump/"],
+      "fingerprints": [
+        [5.567, 2.933, 5.7, 3.333, 1.533],
+        [6.667, 2.133, 3.233, 3.733]
+      ],
+      "excludedRecordIds": []
+    },
+    {
+      "sourceKey": "ffzy",
+      "hostKeywords": ["ffzy", "feifan"],
+      "adPaths": ["/video/adjump/"],
+      "fingerprints": [
+        [4.866667, 3.333333, 5.6, 2.866667, 2.966667],
+        [6.033333, 3.333333, 5.766667, 2.233333]
+      ],
+      "excludedRecordIds": []
+    },
+    {
+      "sourceKey": "360zy",
+      "sourceKeyAliases": ["zy360"],
+      "hostKeywords": ["360zy", "360zycdn"],
+      "adPaths": ["/video/adjump/"],
+      "fingerprints": [
+        [5.0, 5.0, 5.0, 2.567]
+      ],
+      "excludedRecordIds": []
+    },
+    {
+      "sourceKey": "lzzy",
+      "sourceKeyAliases": ["lzi"],
+      "hostKeywords": ["lzi", "lzzy", "liangzi"],
+      "adPaths": ["/video/adjump/"],
+      "fingerprints": [],
+      "excludedRecordIds": []
+    },
+    {
+      "sourceKey": "hongniu",
+      "sourceKeyAliases": ["hongniuzy"],
+      "hostKeywords": ["hongniu", "hnts", "ymuuy"],
+      "adPaths": ["/video/adjump/"],
+      "fingerprints": [],
+      "excludedRecordIds": ["71759"]
+    }
+  ]
+}

@@ -29,6 +29,8 @@ import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlaybackCompatProfile;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.SubtitleHelper;
+import com.github.tvbox.osc.util.hls.HlsAdRules;
+import com.github.tvbox.osc.util.stream.WarmMediaCache;
 import com.hjq.permissions.XXPermissions;
 import com.kingja.loadsir.core.LoadSir;
 import com.orhanobut.hawk.Hawk;
@@ -88,6 +90,8 @@ public class App extends MultiDexApplication {
         initLocale();
         // OKGo
         OkGoHelper.init();
+        HlsAdRules.init(this);
+        WarmMediaCache.configureMemoryBudget(this);
         MonetizationManager.get().init(this);
         ApiConfig.get().refreshRemoteLiveCache();
         // 闭关检查模式
@@ -203,7 +207,7 @@ public class App extends MultiDexApplication {
         putDefault(HawkConfig.HOME_SHOW_SOURCE, false);      //数据源显示: true=开启, false=关闭
         putDefault(HawkConfig.HOME_SEARCH_POSITION, true);   //按钮位置-搜索: true=上方, false=下方
         putDefault(HawkConfig.HOME_MENU_POSITION, true);     //按钮位置-设置: true=上方, false=下方
-        Hawk.put(HawkConfig.HOME_REC, 1);                    //推荐: 0=豆瓣热播, 1=站点推荐, 2=观看历史
+        Hawk.put(HawkConfig.HOME_REC, 0);                    //首页固定豆瓣热播（电影+电视剧无限流），站点推荐仅作断网兜底
         putDefault(HawkConfig.HOME_NUM, 1);                  //历史条数: 0=20条, 1=40条, 2=60条, 3=80条, 4=100条
         // 播放器选项
         putDefault(HawkConfig.SHOW_PREVIEW, false);          //窗口预览: true=开启, false=关闭
@@ -216,8 +220,8 @@ public class App extends MultiDexApplication {
         if (hadApiUrl) Hawk.put(HawkConfig.API_URL, oldApiUrl);
         if (hadLiveUrl) Hawk.put(HawkConfig.LIVE_URL, oldLiveUrl);
         if (hadHomeApi) Hawk.put(HawkConfig.HOME_API, oldHomeApi);
-        if (hadHomeRec) Hawk.put(HawkConfig.HOME_REC, oldHomeRec);
-        else Hawk.put(HawkConfig.HOME_REC, 0);
+        // 精简后无设置页切换入口，老设备遗留的站点推荐（固定 20 条且含动漫）统一收敛为豆瓣影剧无限流
+        Hawk.put(HawkConfig.HOME_REC, 0);
         if (hadPlayType) Hawk.put(HawkConfig.PLAY_TYPE, oldPlayType);
         if (hadLivePlayType) Hawk.put(HawkConfig.LIVE_PLAYER_TYPE, oldLivePlayType);
         putDefault(HawkConfig.HOME_REC_STYLE, true);

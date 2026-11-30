@@ -291,6 +291,7 @@ public class VodController extends BaseController {
     LinearLayout mNextBtn;
     float mSpeed;
     LinearLayout mPlayerRetry;
+    TextView mWrongSourceBtn;
 
     // Fast Forward Buttons
     LinearLayout mFFwdBtn;
@@ -398,6 +399,7 @@ public class VodController extends BaseController {
         mPauseImg = findViewById(R.id.play_pauseImg);
         mNextBtn = findViewById(R.id.play_next);
         mPlayerRetry = findViewById(R.id.play_retry);
+        mWrongSourceBtn = findViewById(R.id.play_wrong_source);
 
         // Fast Forward Buttons
         mFFwdBtn = findViewById(R.id.play_speed);
@@ -637,6 +639,18 @@ public class VodController extends BaseController {
                 return true;
             }
         });
+        if (mWrongSourceBtn != null) {
+            mWrongSourceBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    FastClickCheckUtil.check(v);
+                    if (listener != null) {
+                        listener.reportWrongSourceAndSwitch();
+                    }
+                    hideBottom();
+                }
+            });
+        }
         // Button : SCALE video size ------------------------------------
         mPlayerScaleBtn.setOnClickListener(new OnClickListener() {
             @Override
@@ -1115,6 +1129,15 @@ public class VodController extends BaseController {
         /** 首次进入播放状态（首帧），用于统计起播耗时 */
         void playStarted();
 
+        /** 用户在播控栏点击「播错了」：标记本片错配并切下一候选源 */
+        void reportWrongSourceAndSwitch();
+
+    }
+
+    public void setSwitchSourceVisible(boolean visible) {
+        if (mWrongSourceBtn != null) {
+            mWrongSourceBtn.setVisibility(visible ? VISIBLE : GONE);
+        }
     }
 
     public void setListener(VodControlListener listener) {

@@ -9,6 +9,7 @@ import com.github.tvbox.osc.bean.AbsXml;
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
+import com.github.tvbox.osc.util.net.SharedHttpClients;
 import com.google.gson.Gson;
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.io.xml.DomDriver;
@@ -42,17 +43,7 @@ public final class SourceFetcher {
 
     private static OkHttpClient http() {
         if (client == null) {
-            synchronized (SourceFetcher.class) {
-                if (client == null) {
-                    client = new OkHttpClient.Builder()
-                            .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                            .readTimeout(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                            .followRedirects(true)
-                            .followSslRedirects(true)
-                            .retryOnConnectionFailure(false)
-                            .build();
-                }
-            }
+            client = SharedHttpClients.sourceFetcherClient();
         }
         return client;
     }
@@ -81,13 +72,20 @@ public final class SourceFetcher {
                     ub.addQueryParameter("quick", "false");
                 }
                 String body = getString(ub.build(), cancelled);
-                if (TextUtils.isEmpty(body)) return Collections.emptyList();
+                if (TextUtils.isEmpty(body)) {
+                    if (!isCancelled(cancelled)) SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                    return Collections.emptyList();
+                }
+                SiteQualityStore.recordSearchSuccess(sourceBean.getKey());
                 AbsXml data = (type == 0)
                         ? parseXml(body, sourceBean.getKey())
                         : parseJson(body, sourceBean.getKey());
                 return extractVideos(data);
             }
         } catch (Throwable ignored) {
+            if (!isCancelled(cancelled)) {
+                SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+            }
         }
         return Collections.emptyList();
     }
@@ -162,7 +160,11 @@ public final class SourceFetcher {
                     ub.addQueryParameter("extend", sourceBean.getExt());
                 }
                 String body = getString(ub.build(), cancelled);
-                if (TextUtils.isEmpty(body)) return null;
+                if (TextUtils.isEmpty(body)) {
+                    if (!isCancelled(cancelled)) SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+                    return null;
+                }
+                SiteQualityStore.recordSearchSuccess(sourceBean.getKey());
                 AbsXml data = (type == 0)
                         ? parseXml(body, sourceBean.getKey())
                         : parseJson(body, sourceBean.getKey());
@@ -170,6 +172,9 @@ public final class SourceFetcher {
                 return list.isEmpty() ? null : list.get(0);
             }
         } catch (Throwable ignored) {
+            if (!isCancelled(cancelled)) {
+                SiteQualityStore.recordSearchFailure(sourceBean.getKey());
+            }
         }
         return null;
     }

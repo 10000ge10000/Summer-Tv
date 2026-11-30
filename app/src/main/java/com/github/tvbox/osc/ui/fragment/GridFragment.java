@@ -74,6 +74,8 @@ public class GridFragment extends BaseLazyFragment {
     private int page = 1;
     private int maxPage = 1;
     private boolean isLoad = false;
+    private boolean isLoadingMore = false;
+    private final java.util.Set<String> seenVideoKeys = new java.util.HashSet<>();
     private boolean isTop = true;
     private View focusedView = null;
 
@@ -388,6 +390,9 @@ public class GridFragment extends BaseLazyFragment {
     }
 
     private String subCategoryPreferenceKey() {
+        if (com.github.tvbox.osc.util.DoubanCatalog.isDoubanSort(sortData)) {
+            return "douban_category_child_" + sortData.id;
+        }
         SourceBean source = ApiConfig.get().getHomeSourceBean();
         String sourceIdentity = ApiConfig.get().getConfigRevision() + "#"
                 + Hawk.get(HawkConfig.API_URL, "") + "#"
@@ -577,8 +582,7 @@ public class GridFragment extends BaseLazyFragment {
         gridAdapter.setOnLoadMoreListener(new BaseQuickAdapter.RequestLoadMoreListener() {
             @Override
             public void onLoadMoreRequested() {
-                gridAdapter.setEnableLoadMore(true);
-                sourceViewModel.getList(currentSortData(), page);
+                requestNextPage();
             }
         }, mGridView);
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
@@ -594,6 +598,7 @@ public class GridFragment extends BaseLazyFragment {
                 if (itemView != null) {
                     Motion.focusCard(itemView);
                 }
+                preloadNextPageIfNeeded(position);
                 if (getActivity() instanceof HomeActivity) {
                     HomeActivity home = (HomeActivity) getActivity();
                     if (parent != null && (parent.hasFocus() || parent.isFocused())) {
@@ -634,6 +639,13 @@ public class GridFragment extends BaseLazyFragment {
                 super.onScrolled(recyclerView, dx, dy);
                 if (recyclerView == mGridView) {
                     syncTopBar();
+                    if (dy > 0) {
+                        RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+                        if (lm instanceof LinearLayoutManager) {
+                            int lastVisible = ((LinearLayoutManager) lm).findLastVisibleItemPosition();
+                            preloadNextPageIfNeeded(lastVisible);
+                        }
+                    }
                 }
                 if (getActivity() instanceof HomeActivity) {
                     if (dy > 15) {
@@ -740,31 +752,46 @@ public class GridFragment extends BaseLazyFragment {
         sourceViewModel.listResult.observe(this, new Observer<AbsXml>() {
             @Override
             public void onChanged(AbsXml absXml) {
-//                if(mGridView != null) mGridView.requestFocus();
+                isLoadingMore = false;
                 if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
+                    List<Movie.Video> unique = new ArrayList<>();
+                    if (page == 1) {
+                        seenVideoKeys.clear();
+                    }
+                    for (Movie.Video v : absXml.movie.videoList) {
+                        if (v == null) continue;
+                        String k = (v.doubanId != null && !v.doubanId.isEmpty()) ? v.doubanId
+                                : ((v.id != null && !v.id.isEmpty()) ? v.id : v.name);
+                        if (k == null || k.isEmpty() || seenVideoKeys.add(k)) {
+                            unique.add(v);
+                        }
+                    }
                     if (page == 1) {
                         showSuccess();
                         hideCategoryState();
                         isLoad = true;
-                        gridAdapter.setNewData(absXml.movie.videoList);
-                    } else {
-                        gridAdapter.addData(absXml.movie.videoList);
+                        gridAdapter.setNewData(unique);
+                    } else if (!unique.isEmpty()) {
+                        gridAdapter.addData(unique);
                     }
                     page++;
                     maxPage = absXml.movie.pagecount;
-                    if (page > maxPage && maxPage!=0) {
+                    if (page > maxPage && maxPage != 0) {
                         gridAdapter.loadMoreEnd();
                         gridAdapter.setEnableLoadMore(false);
                     } else {
                         gridAdapter.loadMoreComplete();
                         gridAdapter.setEnableLoadMore(true);
+                        if (unique.isEmpty() && page > 2) {
+                            requestNextPage();
+                        }
                     }
                 } else {
                     if (page == 1) {
                         showSuccess();
                         showCategoryState("暂无内容，按确定重试");
                     }
-                    if (page > maxPage && maxPage!=0) {
+                    if (page > maxPage && maxPage != 0) {
                         Toast.makeText(getContext(), "没有更多了", Toast.LENGTH_SHORT).show();
                         gridAdapter.loadMoreEnd();
                     } else {
@@ -775,6 +802,7 @@ public class GridFragment extends BaseLazyFragment {
             }
         });
         sourceViewModel.listError.observe(this, error -> {
+            isLoadingMore = false;
             if (error == null) return;
             String message = error == 2
                     ? "请求超时，按确定重试"
@@ -789,6 +817,25 @@ public class GridFragment extends BaseLazyFragment {
         });
     }
 
+    private void preloadNextPageIfNeeded(int position) {
+        if (!isLoad || isLoadingMore || gridAdapter == null) return;
+        if (maxPage != 0 && page > maxPage) return;
+        int count = gridAdapter.getData() == null ? 0 : gridAdapter.getData().size();
+        if (count > 0 && position >= count - 10) {
+            requestNextPage();
+        }
+    }
+
+    private void requestNextPage() {
+        if (isLoadingMore || sourceViewModel == null) return;
+        if (maxPage != 0 && page > maxPage) return;
+        isLoadingMore = true;
+        if (gridAdapter != null) {
+            gridAdapter.setEnableLoadMore(true);
+        }
+        sourceViewModel.getList(currentSortData(), page);
+    }
+
     public boolean isLoad() {
         return isLoad
                 || (categoryState != null && categoryState.getVisibility() == View.VISIBLE)
@@ -796,11 +843,14 @@ public class GridFragment extends BaseLazyFragment {
     }
 
     private void initData() {
-        SourceBean source = ApiConfig.get().getHomeSourceBean();
-        if (source == null || source.getApi() == null) {
-            showSuccess();
-            showCategoryState("来源不可用，按确定重试");
-            return;
+        MovieSort.SortData current = currentSortData();
+        if (!com.github.tvbox.osc.util.DoubanCatalog.isDoubanSort(current)) {
+            SourceBean source = ApiConfig.get().getHomeSourceBean();
+            if (source == null || source.getApi() == null) {
+                showSuccess();
+                showCategoryState("来源不可用，按确定重试");
+                return;
+            }
         }
         hideCategoryState();
         // 海报网格用骨架屏占位；列表（文件夹）模式仍用转圈
@@ -810,9 +860,11 @@ public class GridFragment extends BaseLazyFragment {
             showLoading();
         }
         isLoad = false;
+        isLoadingMore = true;
+        seenVideoKeys.clear();
         scrollTop();
         toggleFilterStatus();
-        sourceViewModel.getList(currentSortData(), page);
+        sourceViewModel.getList(current, page);
     }
 
     private void showCategoryState(String message) {

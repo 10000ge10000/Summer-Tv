@@ -19,6 +19,8 @@ import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.ui.activity.FastSearchActivity;
 import com.github.tvbox.osc.ui.activity.PlayActivity;
 import com.github.tvbox.osc.ui.dialog.BaseDialog;
+import com.github.tvbox.osc.util.media.VideoQuality;
+import com.github.tvbox.osc.util.stream.WarmMediaCache;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -50,12 +52,14 @@ public final class SmartSourceResolver {
 
     private static final long TOTAL_TIMEOUT_MS = 5500L;
     private static final long PARTIAL_MATCH_ACCEPT_MS = 3200L;
+    private static final long SD_FALLBACK_WINDOW_MS = 1500L;
     private static final int SEARCH_THREADS = 6;
     private static final int PROBE_THREADS = 4;
     private static final int MAX_CANDIDATES_TO_PROBE = 14;
 
     private static final ConcurrentHashMap<String, VodInfo> PRELOADED_CACHE = new ConcurrentHashMap<>();
     private static long preloadSeq = 0;
+    private static long probeGroupSeq = 0;
 
     private static final class ResolvedHit {
         final Movie.Video video;
@@ -63,13 +67,18 @@ public final class SmartSourceResolver {
         final String matchedFlag;
         final int titleMatch;
         final long latencyMs;
+        final VideoQuality quality;
+        final String warmedSegmentUrl;
 
-        ResolvedHit(Movie.Video video, VodInfo vodInfo, String matchedFlag, int titleMatch, long latencyMs) {
+        ResolvedHit(Movie.Video video, VodInfo vodInfo, String matchedFlag, int titleMatch,
+                    long latencyMs, VideoQuality quality, String warmedSegmentUrl) {
             this.video = video;
             this.vodInfo = vodInfo;
             this.matchedFlag = matchedFlag;
             this.titleMatch = titleMatch;
             this.latencyMs = latencyMs;
+            this.quality = quality == null ? VideoQuality.UNKNOWN : quality;
+            this.warmedSegmentUrl = warmedSegmentUrl;
         }
     }
 
@@ -138,15 +147,17 @@ public final class SmartSourceResolver {
     public static void resolveAndOpen(Activity activity, String rawTitle) {
         if (activity == null || activity.isFinishing() || TextUtils.isEmpty(rawTitle)) return;
         final String title = rawTitle.trim();
-        final List<SourceBean> sites = pickSearchSites();
+        final List<SourceBean> sites = pickSearchSites(title);
         if (sites.isEmpty()) {
             openManualSearch(activity, title);
             return;
         }
 
+        final String probeGroupId = "ssr-" + (++probeGroupSeq);
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         final AtomicBoolean finished = new AtomicBoolean(false);
         final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicBoolean sdWindowScheduled = new AtomicBoolean(false);
         final ExecutorService searchPool = Executors.newFixedThreadPool(SEARCH_THREADS);
         final ExecutorService probePool = Executors.newFixedThreadPool(PROBE_THREADS);
 
@@ -174,6 +185,7 @@ public final class SmartSourceResolver {
             cancelled.set(true);
             finished.set(true);
             mainHandler.removeCallbacksAndMessages(null);
+            WarmMediaCache.get().cancelGroupExcept(probeGroupId, null);
             shutdownPools.run();
         });
         dialog.show();
@@ -190,13 +202,18 @@ public final class SmartSourceResolver {
             if (!finished.compareAndSet(false, true)) return;
             cancelled.set(true);
             mainHandler.removeCallbacksAndMessages(null);
+            ResolvedHit hit;
+            synchronized (bestFallback) {
+                hit = bestFallback[0];
+            }
+            WarmMediaCache.get().cancelGroupExcept(probeGroupId, hit == null ? null : hit.warmedSegmentUrl);
             shutdownPools.run();
+            final ResolvedHit finalHit = hit;
             mainHandler.post(() -> {
                 safeDismiss(dialog);
                 if (activity.isFinishing()) return;
-                ResolvedHit hit = bestFallback[0];
-                if (hit != null) {
-                    launchResolved(activity, hit, allMatched, title, siteElapsed);
+                if (finalHit != null) {
+                    launchResolved(activity, finalHit, allMatched, title, siteElapsed);
                 } else {
                     openManualSearch(activity, title);
                 }
@@ -211,7 +228,7 @@ public final class SmartSourceResolver {
 
         // 兜底总超时
         mainHandler.postDelayed(finalizeWithBestOrFallback, TOTAL_TIMEOUT_MS);
-        // 超过 3.2 秒若有包含匹配测通，也直接接受，不必干等到 5.5 秒
+        // 超过 3.2 秒若有包含匹配或低清候选测通，也直接接受，不必干等到 5.5 秒
         mainHandler.postDelayed(() -> {
             if (!finished.get() && bestFallback[0] != null) {
                 finalizeWithBestOrFallback.run();
@@ -245,14 +262,20 @@ public final class SmartSourceResolver {
                                     if (cancelled.get() || finished.get()) return;
                                     VodInfo vodInfo = SourceFetcher.ensureDetail(bestFromSite, cancelled);
                                     if (vodInfo == null || cancelled.get() || finished.get()) return;
-                                    StreamProbe.Result probe = StreamProbe.probeVod(vodInfo, bestFromSite.sourceKey, 2, cancelled);
+                                    StreamProbe.Result probe = StreamProbe.probeVod(
+                                            vodInfo, bestFromSite.sourceKey, 2,
+                                            StreamProbe.ProbeMode.WARM_SHARE, probeGroupId, cancelled);
                                     if (probe.isPlayable() && !cancelled.get() && !finished.get()) {
-                                        ResolvedHit hit = new ResolvedHit(bestFromSite, vodInfo, probe.matchedFlag, match, probe.latencyMs);
-                                        if (match == 2) {
-                                            // 精确匹配 + 实测可播：立即胜出直达
+                                        ResolvedHit hit = new ResolvedHit(
+                                                bestFromSite, vodInfo, probe.matchedFlag, match,
+                                                probe.latencyMs, probe.quality, probe.warmedSegmentUrl);
+                                        boolean isLowDef = probe.quality.isLowDefinition();
+                                        if (match == 2 && !isLowDef) {
+                                            // 精确匹配 + 非低清枪版 + 实测可播：立即胜出直达，中断其余落败流
                                             if (finished.compareAndSet(false, true)) {
                                                 cancelled.set(true);
                                                 mainHandler.removeCallbacksAndMessages(null);
+                                                WarmMediaCache.get().cancelGroupExcept(probeGroupId, hit.warmedSegmentUrl);
                                                 shutdownPools.run();
                                                 mainHandler.post(() -> {
                                                     safeDismiss(dialog);
@@ -263,9 +286,13 @@ public final class SmartSourceResolver {
                                             }
                                         } else {
                                             synchronized (bestFallback) {
-                                                if (bestFallback[0] == null || hit.latencyMs < bestFallback[0].latencyMs) {
+                                                if (isBetterFallback(hit, bestFallback[0])) {
                                                     bestFallback[0] = hit;
                                                 }
+                                            }
+                                            // 精确匹配但实测为 SD_LOW（如 480P 枪版）：给高清候选最多 1500ms 竞速窗口
+                                            if (match == 2 && isLowDef && sdWindowScheduled.compareAndSet(false, true)) {
+                                                mainHandler.postDelayed(finalizeWithBestOrFallback, SD_FALLBACK_WINDOW_MS);
                                             }
                                         }
                                     }
@@ -334,14 +361,25 @@ public final class SmartSourceResolver {
         }
     }
 
-    /** 选出可搜索站点：优先健康非熔断站点并按质量分降序；若全部熔断则回退全量 */
-    private static List<SourceBean> pickSearchSites() {
+    private static boolean isBetterFallback(ResolvedHit candidate, ResolvedHit current) {
+        if (current == null) return true;
+        if (candidate.titleMatch != current.titleMatch) {
+            return candidate.titleMatch > current.titleMatch;
+        }
+        if (candidate.quality.tier.rank != current.quality.tier.rank) {
+            return candidate.quality.tier.rank > current.quality.tier.rank;
+        }
+        return candidate.latencyMs < current.latencyMs;
+    }
+
+    /** 选出可搜索站点：优先健康非熔断站点，按非单作品靠后 → 质量分降序；若全部熔断则回退全量 */
+    private static List<SourceBean> pickSearchSites(final String workTitle) {
         List<SourceBean> all = new ArrayList<>();
         List<SourceBean> healthy = new ArrayList<>();
         for (SourceBean bean : ApiConfig.get().getSourceBeanList()) {
             if (bean == null || !bean.isSearchable()) continue;
             all.add(bean);
-            if (!SiteQualityStore.isCircuitOpen(bean.getKey())) {
+            if (!SiteQualityStore.isSearchCircuitOpen(bean.getKey())) {
                 healthy.add(bean);
             }
         }
@@ -349,6 +387,9 @@ public final class SmartSourceResolver {
         Collections.sort(target, new Comparator<SourceBean>() {
             @Override
             public int compare(SourceBean a, SourceBean b) {
+                boolean sa = SiteQualityStore.isSetBack(workTitle, a.getKey());
+                boolean sb = SiteQualityStore.isSetBack(workTitle, b.getKey());
+                if (sa != sb) return sa ? 1 : -1;
                 return Double.compare(SiteQualityStore.score(b.getKey()), SiteQualityStore.score(a.getKey()));
             }
         });
@@ -360,6 +401,7 @@ public final class SmartSourceResolver {
         int bestMatch = -1;
         for (Movie.Video v : videos) {
             if (v == null || TextUtils.isEmpty(v.name)) continue;
+            if (WorkExclusionStore.isExcluded(query, v.sourceKey, v.id)) continue;
             int m = SourceRanker.titleMatch(query, v.name);
             if (m > bestMatch) {
                 bestMatch = m;

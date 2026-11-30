@@ -139,7 +139,8 @@ public final class PlayableStreamFilter {
                 String k = itemKey(v);
                 if (!seenKeys.add(k)) continue;
                 allItems.add(v);
-                if (!SiteQualityStore.isCircuitOpen(v.sourceKey)) {
+                if (!SiteQualityStore.isSearchCircuitOpen(v.sourceKey)
+                        && !WorkExclusionStore.isExcluded(query, v.sourceKey, v.id)) {
                     toProbe.add(v);
                 }
             }
@@ -167,10 +168,10 @@ public final class PlayableStreamFilter {
                         if (token.get()) return;
                         VodInfo info = SourceFetcher.ensureDetail(video, token);
                         if (info == null || token.get()) {
-                            if (!token.get()) SiteQualityStore.recordProbeFailure(video.sourceKey);
                             return;
                         }
-                        StreamProbe.Result res = StreamProbe.probeVod(info, video.sourceKey, 2, token);
+                        StreamProbe.Result res = StreamProbe.probeVod(
+                                info, video.sourceKey, 2, StreamProbe.ProbeMode.LIGHT, null, token);
                         if (res.isPlayable() && !token.get()) {
                             preloadedMap.put(itemKey(video), new Preloaded(info, res.matchedFlag));
                             int pCount;

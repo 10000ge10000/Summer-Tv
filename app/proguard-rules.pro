@@ -167,6 +167,8 @@
 -keep class com.github.tvbox.osc.bean.AbsJson$* { *; }
 -keep class com.github.tvbox.osc.bean.Doh { *; }
 -keep class com.github.tvbox.osc.util.SiteQualityStore$Stat { *; }
+-keep class com.github.tvbox.osc.util.WorkExclusionStore$* { *; }
+-keep class com.github.tvbox.osc.util.hls.HlsAdRules$* { *; }
 -keep class com.github.tvbox.osc.util.js.Req { *; }
 -keep class com.github.tvbox.osc.util.js.Res { *; }
 # 应用内更新的响应模型经 Gson 反序列化，类与无参构造必须保留

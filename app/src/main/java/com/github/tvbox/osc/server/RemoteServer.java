@@ -65,8 +65,38 @@ public class RemoteServer extends NanoHTTPD {
     private static final String PATTERN_ETH_STR = "^eth\\d+$";
     private static final Pattern ETH_PATTERN = Pattern.compile(PATTERN_ETH_STR);
     public static String m3u8Content;
+    private static final int MAX_M3U8_ENTRIES = 16;
+    private static final java.util.LinkedHashMap<String, String> M3U8_STORE =
+            new java.util.LinkedHashMap<String, String>(MAX_M3U8_ENTRIES, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > MAX_M3U8_ENTRIES;
+                }
+            };
+    private static long m3u8Seq = 0;
     public static String vodName;
     public static String artist;
+
+    /** 存入去广告后的 M3U8 并返回唯一 token，消除并发切换时的内容串台。 */
+    public static String putM3u8Content(String content) {
+        m3u8Content = content;
+        if (content == null) return null;
+        synchronized (M3U8_STORE) {
+            String token = "m" + (++m3u8Seq);
+            M3U8_STORE.put(token, content);
+            return token;
+        }
+    }
+
+    public static String getM3u8Content(String token) {
+        if (token != null && !token.isEmpty()) {
+            synchronized (M3U8_STORE) {
+                String found = M3U8_STORE.get(token);
+                if (found != null) return found;
+            }
+        }
+        return m3u8Content;
+    }
 
     public RemoteServer(int port, Context context) {
         // 只绑定本机回环地址：v1.0.20 起去掉手机推送 / 远程搜索，局域网与外部设备无法访问这个服务
@@ -233,7 +263,12 @@ public class RemoteServer extends NanoHTTPD {
                     }
                     return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/dns-message", new ByteArrayInputStream(rs), rs.length);
                 } else if (fileName.equals("/m3u8")) {
-                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, m3u8Content);
+                    String token = session.getParms() == null ? null : session.getParms().get("id");
+                    String body = getM3u8Content(token);
+                    if (body == null) {
+                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NOT_FOUND, NanoHTTPD.MIME_PLAINTEXT, "");
+                    }
+                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/vnd.apple.mpegurl", body);
                 } else if (fileName.startsWith("/dash/")) {
                     String dashData = App.getInstance().getDashData();
                     try {
