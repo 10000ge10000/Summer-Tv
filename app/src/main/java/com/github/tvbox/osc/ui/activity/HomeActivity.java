@@ -765,8 +765,8 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
-        //打断加载
-        if(isLoading()){
+        // 打断加载
+        if (isLoading()) {
             refreshEmpty();
             return;
         }
@@ -777,16 +777,21 @@ public class HomeActivity extends BaseActivity {
             return;
         }
 
-        // 检查 fragments 状态
-        if (this.fragments.size() <= 0 || this.sortFocused >= this.fragments.size() || this.sortFocused < 0) {
+        // 若 2 秒内连续第二次按返回，直接退出应用，避免被异步滚顶/焦点切换死循环拦截（小米电视双返回退出）
+        if (mExitTime > 0 && System.currentTimeMillis() - mExitTime < 2000) {
             doExit();
             return;
         }
 
-        BaseLazyFragment baseLazyFragment = this.fragments.get(this.sortFocused);
+        // 检查 fragments 状态
+        if (this.fragments.size() <= 0 || this.currentSelected >= this.fragments.size() || this.currentSelected < 0) {
+            doExit();
+            return;
+        }
+
+        BaseLazyFragment baseLazyFragment = this.fragments.get(this.currentSelected);
         if (baseLazyFragment instanceof GridFragment) {
             GridFragment grid = (GridFragment) baseLazyFragment;
-            // 如果当前 Fragment 能恢复之前保存的 UI 状态，则直接返回
             if (grid.restoreView()) {
                 return;
             }
@@ -794,21 +799,30 @@ public class HomeActivity extends BaseActivity {
                 exitPosterBrowseAndFocusCategory();
                 return;
             }
-            // 如果当前不是第一个界面，则将列表设置到第一项
-            if (this.sortFocused != 0) {
+            if (this.currentSelected != 0) {
                 this.mGridView.setSelection(0);
-            } else {
-                doExit();
+                this.sortFocused = 0;
+                this.currentSelected = 0;
+                if (mViewPager != null) {
+                    mViewPager.setCurrentItem(0, false);
+                }
+                if (sortAdapter != null) {
+                    sortAdapter.setActivePosition(mGridView, 0);
+                }
+                return;
             }
-        } else if (posterBrowseMode) {
-            exitPosterBrowseAndFocusCategory();
-        } else if (baseLazyFragment instanceof UserFragment && UserFragment.tvHotListForGrid.canScrollVertically(-1)) {
-            // 如果 UserFragment 列表可以向上滚动，则平滑滚动到顶部
-            UserFragment.tvHotListForGrid.smoothScrollToPosition(0);
-            this.mGridView.setSelection(0);
-        } else {
             doExit();
+            return;
         }
+
+        // 首页：第 1 次按返回顺便回到顶部并弹出「再按一次退出」，2 秒内再按即退出
+        if (posterBrowseMode) {
+            exitPosterBrowseAndFocusCategory();
+        }
+        if (baseLazyFragment instanceof UserFragment) {
+            ((UserFragment) baseLazyFragment).scrollToTop();
+        }
+        doExit();
     }
 
     private void doExit() {

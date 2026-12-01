@@ -176,6 +176,10 @@ public class FastSearchActivity extends BaseActivity {
         mGridView = findViewById(R.id.mGridView);
         mGridViewWord = findViewById(R.id.mGridViewWord);
         mGridViewFilter = findViewById(R.id.mGridViewFilter);
+        View btnBack = findViewById(R.id.btnBack);
+        if (btnBack != null) {
+            btnBack.setOnClickListener(v -> finish());
+        }
         btnPlayableFilter = findViewById(R.id.btnPlayableFilter);
         streamFilter = new PlayableStreamFilter(new PlayableStreamFilter.Callback() {
             @Override

@@ -196,7 +196,16 @@ public final class SourceFetcher {
         if (data == null || data.movie == null || data.movie.videoList == null) {
             return Collections.emptyList();
         }
-        return data.movie.videoList;
+        List<Movie.Video> safe = new ArrayList<>(data.movie.videoList.size());
+        for (Movie.Video v : data.movie.videoList) {
+            if (v == null) continue;
+            if (ContentSafetyFilter.isBlockedSourceKey(v.sourceKey)
+                    || ContentSafetyFilter.isBlockedAdultCategory(v.type)) {
+                continue;
+            }
+            safe.add(v);
+        }
+        return safe;
     }
 
     private static AbsXml parseJson(String json, String sourceKey) {

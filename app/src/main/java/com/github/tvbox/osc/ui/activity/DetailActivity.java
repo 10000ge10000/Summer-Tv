@@ -273,6 +273,10 @@ public class DetailActivity extends BaseActivity {
         ivThumbFrame.setVisibility(!showPreview ? View.VISIBLE : View.GONE);
         ivThumb.setVisibility(!showPreview ? View.VISIBLE : View.GONE);
         tvName = findViewById(R.id.tvName);
+        View btnBack = findViewById(R.id.btnBack);
+        if (btnBack != null) {
+            btnBack.setOnClickListener(v -> onBackPressed());
+        }
         tvYear = findViewById(R.id.tvYear);
         tvSite = findViewById(R.id.tvSite);
         tvArea = findViewById(R.id.tvArea);

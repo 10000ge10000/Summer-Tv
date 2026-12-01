@@ -401,6 +401,7 @@ public final class SmartSourceResolver {
         int bestMatch = -1;
         for (Movie.Video v : videos) {
             if (v == null || TextUtils.isEmpty(v.name)) continue;
+            if (ContentSafetyFilter.isBlockedRecord(v.sourceKey, v.type, v.name)) continue;
             if (WorkExclusionStore.isExcluded(query, v.sourceKey, v.id)) continue;
             int m = SourceRanker.titleMatch(query, v.name);
             if (m > bestMatch) {

@@ -251,20 +251,68 @@ public class ApiConfig {
         if (!isEmbeddedDefaultApi(apiUrl)) {
             return false;
         }
-        try {
-            String json = readRawText(R.raw.default_config_fast);
-            if (TextUtils.isEmpty(json)) {
+        boolean loaded = false;
+        // 优先加载已从 tv2.910501.xyz 拉取并落盘的最新远程配置缓存，实现云端热禁源生效
+        if (cache != null && cache.exists() && cache.length() > 100) {
+            try {
+                parseJson(apiUrl, cache);
+                if (!sourceBeanList.isEmpty()) {
+                    loaded = true;
+                }
+            } catch (Throwable ignored) {
+                loaded = false;
+            }
+        }
+        if (!loaded) {
+            try {
+                String json = readRawText(R.raw.default_config_fast);
+                if (TextUtils.isEmpty(json)) {
+                    return false;
+                }
+                json = fixContentPath(apiUrl, json);
+                parseJson(apiUrl, json);
+                writeConfigCache(cache, json);
+                loaded = true;
+            } catch (Throwable th) {
+                LOG.e("Embedded default config load failed: " + th.getMessage());
                 return false;
             }
-            json = fixContentPath(apiUrl, json);
-            parseJson(apiUrl, json);
-            writeConfigCache(cache, json);
-            callback.success();
-            return true;
-        } catch (Throwable th) {
-            LOG.e("Embedded default config load failed: " + th.getMessage());
-            return false;
         }
+        callback.success();
+        // 后台静默拉取 tv2.910501.xyz 最新远程配置覆盖本地缓存（不阻塞冷启动，下次启动立即生效）
+        refreshDefaultConfigInBackground(apiUrl, cache);
+        return true;
+    }
+
+    private void refreshDefaultConfigInBackground(final String apiUrl, final File cache) {
+        if (TextUtils.isEmpty(apiUrl) || !apiUrl.startsWith("http") || cache == null) {
+            return;
+        }
+        OkGo.<String>get(apiUrl)
+                .tag("default_config_sync")
+                .headers("User-Agent", "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36")
+                .execute(new AbsCallback<String>() {
+                    @Override
+                    public String convertResponse(okhttp3.Response response) throws Throwable {
+                        return response.body() == null ? "" : response.body().string();
+                    }
+
+                    @Override
+                    public void onSuccess(Response<String> response) {
+                        try {
+                            String body = response.body();
+                            if (TextUtils.isEmpty(body)) return;
+                            com.google.gson.JsonObject obj = new Gson().fromJson(body, com.google.gson.JsonObject.class);
+                            if (obj == null || !obj.has("sites") || !obj.get("sites").isJsonArray()
+                                    || obj.getAsJsonArray("sites").size() == 0) {
+                                return;
+                            }
+                            writeConfigCache(cache, fixContentPath(apiUrl, body));
+                            LOG.i("Remote default config synced in background");
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
     }
 
     private boolean isEmbeddedDefaultApi(String apiUrl) {
@@ -551,6 +599,9 @@ public class ApiConfig {
             sb.setCategories(DefaultConfig.safeJsonStringList(obj, "categories"));
             sb.setClickSelector(DefaultConfig.safeJsonString(obj, "click", ""));
             sb.setStyle(DefaultConfig.safeJsonString(obj, "style", ""));
+            if (com.github.tvbox.osc.util.ContentSafetyFilter.isBlockedSourceKey(siteKey)) {
+                continue;
+            }
             if (firstSite == null && sb.getHide() == 0)
                 firstSite = sb;
             if (defaultMovieSite == null && sb.getHide() == 0 && "电影天堂".equals(sb.getName()))

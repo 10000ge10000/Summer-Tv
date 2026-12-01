@@ -166,6 +166,9 @@ public final class StreamProbe {
         if (url == null || url.trim().isEmpty()) {
             return new Result(Status.FAILED, 0, "empty url", null);
         }
+        if (ContentSafetyFilter.isBlockedMediaUrl(url)) {
+            return new Result(Status.FAILED, 0, "blocked adult host", null);
+        }
         String trimmed = url.trim();
         if (!isDirectStreamUrl(trimmed)) {
             return new Result(Status.UNVERIFIABLE, 0, "not direct stream", null);
@@ -312,9 +315,18 @@ public final class StreamProbe {
                     mediaText, mediaBase, rule, hostRegex, preserveTimeline);
             String effectivePlaylist = filtered.modified ? filtered.text : mediaText;
 
+            // 超短 VOD 假片拦截（如 24 秒色情引流片/占位提示视频，直播流不受影响）
+            boolean allowShortDrama = sourceKey != null && sourceKey.toLowerCase(Locale.ROOT).contains("wwzy");
+            if (ContentSafetyFilter.isSuspectShortVodManifest(effectivePlaylist, allowShortDrama)) {
+                return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "suspect short vod", null);
+            }
+
             PlaylistFilter.FirstSegment firstSeg = PlaylistFilter.extractFirstSegment(effectivePlaylist, mediaBase);
             if (firstSeg == null || firstSeg.url == null || firstSeg.url.isEmpty()) {
                 return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "no segment in m3u8", null);
+            }
+            if (ContentSafetyFilter.isBlockedMediaUrl(firstSeg.url)) {
+                return new Result(Status.FAILED, System.currentTimeMillis() - startMs, "blocked adult segment host", null);
             }
 
             // 若首片是 AES-128 加密，拉取 16B Key 供 SPS 解密并预热进缓存

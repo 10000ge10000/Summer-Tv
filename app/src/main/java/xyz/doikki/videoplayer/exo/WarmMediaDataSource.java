@@ -117,6 +117,10 @@ public final class WarmMediaDataSource extends BaseDataSource implements HttpDat
         this.responseCode = -1;
         this.responseHeaders = Collections.emptyMap();
 
+        if (com.github.tvbox.osc.util.ContentSafetyFilter.isBlockedMediaUrl(url)) {
+            throw HttpDataSourceException.createForIOException(
+                    new IOException("Blocked adult media host"), dataSpec, HttpDataSourceException.TYPE_OPEN);
+        }
         if (isFullRequest && !url.isEmpty()) {
             // 1. 尝试命中预热缓存（清单 / Key / 已完成首片）
             WarmMediaCache.WarmEntry warmed = cache.getWarmed(url, true);
