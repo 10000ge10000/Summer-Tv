@@ -1,8 +1,11 @@
 package com.github.tvbox.osc.ui.tv;
 
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
@@ -94,7 +97,13 @@ public class PosterFocusController implements ViewTreeObserver.OnGlobalFocusChan
             return;
         }
         frame.setTag(R.id.mItemFrame, Boolean.TRUE);
-        frame.setForeground(ContextCompat.getDrawable(frame.getContext(), R.drawable.st_card_stroke));
+        Drawable stroke = ContextCompat.getDrawable(frame.getContext(), R.drawable.st_card_stroke);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            frame.setForeground(stroke);
+        } else if (frame instanceof FrameLayout) {
+            // View.setForeground 在 API 23 才引入，API 21/22 需显式调用 FrameLayout.setForeground 避免 NoSuchMethodError
+            ((FrameLayout) frame).setForeground(stroke);
+        }
     }
 
     private void dimRows(RecyclerView list, View card) {

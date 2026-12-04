@@ -113,7 +113,8 @@
                         android:layout_marginLeft="@dimen/vs_15"
                         android:background="@drawable/st_chip_pill"
                         android:clickable="true"
-                        android:focusable="true"
+                        android:focusable="false"
+                        android:focusableInTouchMode="false"
                         android:gravity="center"
                         android:paddingLeft="@dimen/st_button_padding_h"
                         android:paddingRight="@dimen/st_button_padding_h"
@@ -251,7 +252,9 @@
                         android:text="@string/det_play"
                         android:textColor="@color/st_button_primary_text"
                         android:textSize="@dimen/st_text_tab"
-                        android:textStyle="bold" />
+                        android:textStyle="bold">
+                        <requestFocus />
+                    </TextView>
 
                     <TextView
                         android:id="@+id/tvQuickSearch"

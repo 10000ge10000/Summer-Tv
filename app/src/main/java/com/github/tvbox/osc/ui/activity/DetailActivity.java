@@ -339,6 +339,11 @@ public class DetailActivity extends BaseActivity {
         } else {
             tvPlay.setVisibility(View.VISIBLE);
             tvPlay.requestFocus();
+            tvPlay.post(() -> {
+                if (!isFinishing() && tvPlay.getVisibility() == View.VISIBLE) {
+                    tvPlay.requestFocus();
+                }
+            });
         }
 
         mSeriesGroupView = findViewById(R.id.mSeriesGroupView);
@@ -912,6 +917,12 @@ public class DetailActivity extends BaseActivity {
                             llPlayerFragmentContainerBlock.setVisibility(View.VISIBLE);
                             llPlayerFragmentContainerBlock.requestFocus();
                             toggleSubtitleTextSize();
+                        } else if (tvPlay.getVisibility() == View.VISIBLE) {
+                            tvPlay.post(() -> {
+                                if (!isFinishing() && getCurrentFocus() == null) {
+                                    tvPlay.requestFocus();
+                                }
+                            });
                         }
                     } else {
                         mGridViewFlag.setVisibility(View.GONE);

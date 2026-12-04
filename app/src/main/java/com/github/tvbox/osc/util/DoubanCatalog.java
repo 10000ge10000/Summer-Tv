@@ -59,7 +59,7 @@ public final class DoubanCatalog {
                 "热播推荐", "动作", "喜剧", "科幻", "悬疑", "爱情", "剧情", "犯罪", "恐怖", "惊悚", "战争"
         }));
         list.add(buildGroup("tv", "剧集", new String[]{
-                "热播推荐", "国产剧", "欧美剧", "韩剧", "日剧", "港剧", "台剧", "悬疑", "古装"
+                "热播推荐", "国产剧", "欧美剧", "韩剧", "日剧", "泰剧", "港剧", "台剧", "海外剧", "悬疑", "古装"
         }));
         list.add(buildGroup("variety", "综艺", new String[]{
                 "热播推荐", "真人秀", "脱口秀", "音乐", "访谈", "大陆", "港台", "日韩"
@@ -158,8 +158,10 @@ public final class DoubanCatalog {
                 if ("欧美剧".equals(sub)) return "电视剧,欧美";
                 if ("韩剧".equals(sub)) return "电视剧,韩国";
                 if ("日剧".equals(sub)) return "电视剧,日本";
+                if ("泰剧".equals(sub)) return "电视剧,泰国";
                 if ("港剧".equals(sub)) return "电视剧,中国香港";
                 if ("台剧".equals(sub)) return "电视剧,中国台湾";
+                if ("海外剧".equals(sub)) return "电视剧,海外";
                 return "电视剧," + sub;
             case "variety":
                 if (isHot) return "综艺";
@@ -187,7 +189,10 @@ public final class DoubanCatalog {
             case "movie":
                 return isHot ? "电影" : ("电影," + sub);
             case "tv":
-                return isHot ? "电视剧" : ("电视剧," + sub.replace("剧", ""));
+                if (isHot) return "电视剧";
+                if ("泰剧".equals(sub)) return "电视剧,泰国";
+                if ("海外剧".equals(sub)) return "电视剧,海外";
+                return "电视剧," + sub.replace("剧", "");
             case "variety":
                 return isHot ? "综艺" : ("综艺," + sub);
             case "anime":
