@@ -17,20 +17,30 @@ import java.util.ArrayList;
 import me.jessyan.autosize.utils.AutoSizeUtils;
 
 public class FastSearchAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHolder> {
+    private SearchAdapter.QualityLabelProvider qualityLabelProvider;
+
     public FastSearchAdapter() {
         super(R.layout.item_search, new ArrayList<>());
     }
 
+    public void setQualityLabelProvider(SearchAdapter.QualityLabelProvider provider) {
+        this.qualityLabelProvider = provider;
+    }
+
     @Override
     protected void convert(BaseViewHolder helper, Movie.Video item) {
-
         // with preview
         SourceBean source = ApiConfig.get().getSource(item.sourceKey);
+        String quality = qualityLabelProvider == null ? "" : qualityLabelProvider.getLabel(item);
+        String note = item.note == null ? "" : item.note.trim();
+        String badge = (!TextUtils.isEmpty(quality) && !TextUtils.isEmpty(note))
+                ? (quality + " · " + note)
+                : (!TextUtils.isEmpty(quality) ? quality : note);
         helper.setText(R.id.tvName, item.name);
         helper.setText(R.id.tvSite, source == null ? "" : source.getName());
-        helper.setVisible(R.id.tvNote, item.note != null && !item.note.isEmpty());
-        if (item.note != null && !item.note.isEmpty()) {
-            helper.setText(R.id.tvNote, item.note);
+        helper.setVisible(R.id.tvNote, !TextUtils.isEmpty(badge));
+        if (!TextUtils.isEmpty(badge)) {
+            helper.setText(R.id.tvNote, badge);
         }
         ImageView ivThumb = helper.getView(R.id.ivThumb);
         if (!TextUtils.isEmpty(item.pic)) {

@@ -37,7 +37,7 @@ public final class ContentSafetyFilter {
     );
 
     private static final Pattern ADULT_CATEGORY_PATTERN = Pattern.compile(
-            "伦理|倫理|理论片|理論片|福利|三级|三級|情色|色情|成人|写真|寫真|里番|肉番|无码|無碼|有码|有碼|擦边|情欲|(?<![a-z])av(?![a-z])",
+            "伦理|倫理|理论片|理論片|福利|三级|三級|港台三级|日本伦理|韩国伦理|西方伦理|情色|色情|成人|成人动漫|写真|寫真|写真热舞|里番|里番动漫|肉番|无码|無碼|有码|有碼|擦边|情欲|18禁|禁片|诱惑|(?<![a-z])av(?![a-z])",
             Pattern.CASE_INSENSITIVE
     );
 

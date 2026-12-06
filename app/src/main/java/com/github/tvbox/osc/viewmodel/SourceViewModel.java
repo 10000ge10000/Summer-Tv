@@ -1172,6 +1172,15 @@ public class SourceViewModel extends ViewModel {
             } catch (Throwable th) {
 
             }
+            if (data != null && data.classes != null && data.classes.sortList != null) {
+                java.util.Iterator<MovieSort.SortData> it = data.classes.sortList.iterator();
+                while (it.hasNext()) {
+                    MovieSort.SortData s = it.next();
+                    if (s != null && com.github.tvbox.osc.util.ContentSafetyFilter.isBlockedAdultCategory(s.name)) {
+                        it.remove();
+                    }
+                }
+            }
             return data;
         } catch (Exception e) {
             LOG.e("sortJson parse failed: " + e);
@@ -1187,9 +1196,17 @@ public class SourceViewModel extends ViewModel {
             xstream.ignoreUnknownElements();
             xstream.allowTypes(new Class[]{AbsSortXml.class});
             AbsSortXml data = (AbsSortXml) xstream.fromXML(xml);
-            for (MovieSort.SortData sort : data.classes.sortList) {
-                if (sort.filters == null) {
-                    sort.filters = new ArrayList<>();
+            if (data != null && data.classes != null && data.classes.sortList != null) {
+                java.util.Iterator<MovieSort.SortData> it = data.classes.sortList.iterator();
+                while (it.hasNext()) {
+                    MovieSort.SortData sort = it.next();
+                    if (sort != null && com.github.tvbox.osc.util.ContentSafetyFilter.isBlockedAdultCategory(sort.name)) {
+                        it.remove();
+                        continue;
+                    }
+                    if (sort != null && sort.filters == null) {
+                        sort.filters = new ArrayList<>();
+                    }
                 }
             }
             return data;
@@ -1199,8 +1216,19 @@ public class SourceViewModel extends ViewModel {
     }
 
     private void absXml(AbsXml data, String sourceKey) {
-        if (data.movie != null && data.movie.videoList != null) {
-            for (Movie.Video video : data.movie.videoList) {
+        if (data != null && data.movie != null && data.movie.videoList != null) {
+            java.util.Iterator<Movie.Video> it = data.movie.videoList.iterator();
+            while (it.hasNext()) {
+                Movie.Video video = it.next();
+                if (video == null) {
+                    it.remove();
+                    continue;
+                }
+                String effectiveSource = video.sourceKey != null ? video.sourceKey : sourceKey;
+                if (com.github.tvbox.osc.util.ContentSafetyFilter.isBlockedRecord(effectiveSource, video.type, video.name)) {
+                    it.remove();
+                    continue;
+                }
                 if (video.urlBean != null && video.urlBean.infoList != null) {
                     for (Movie.Video.UrlBean.UrlInfo urlInfo : video.urlBean.infoList) {
                         String[] str = null;

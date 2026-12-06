@@ -20,6 +20,12 @@
     <string name="update_no_browser">没有找到浏览器，请手动下载：%1$s</string>
     <string name="about_analytics">匿名统计：%1$s</string>
     <string name="about_analytics_note">默认开启，仅上报版本、渠道、设备类型、播放场景和随机安装标识，不传片源与搜索词；可随时关闭。</string>
+    <string name="about_custom_source">自定义配置源</string>
+    <string name="about_reset_source">恢复内置默认源</string>
+    <string name="about_custom_source_hint">当前使用内置默认源；如需接入自建接口，可点击上方配置</string>
+    <string name="about_custom_source_active">当前已使用自定义源：%1$s</string>
+    <string name="about_reset_source_confirm">确定恢复为内置默认源吗？应用将自动重新加载配置。</string>
+    <string name="about_source_updated">配置已保存，正在重新加载…</string>
     <string name="about_scroll_hint">按上下键滚动阅读</string>
     <string name="act_search_history">搜索历史</string>
     <string name="det_empty_playlist">暂无播放数据</string>

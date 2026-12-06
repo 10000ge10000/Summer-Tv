@@ -6,6 +6,7 @@ import android.text.TextUtils;
 
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.VodInfo;
+import com.github.tvbox.osc.util.media.VideoQuality;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -45,15 +46,20 @@ public final class PlayableStreamFilter {
     public static final class Preloaded {
         public final VodInfo vodInfo;
         public final String matchedFlag;
+        public final VideoQuality quality;
+        public final long latencyMs;
 
-        Preloaded(VodInfo vodInfo, String matchedFlag) {
+        Preloaded(VodInfo vodInfo, String matchedFlag, VideoQuality quality, long latencyMs) {
             this.vodInfo = vodInfo;
             this.matchedFlag = matchedFlag;
+            this.quality = quality == null ? VideoQuality.UNKNOWN : quality;
+            this.latencyMs = latencyMs;
         }
     }
 
     private static final int PROBE_THREADS = 4;
     private static final int MAX_PROBES_PER_SEARCH = 36;
+    private static final int EARLY_STOP_FHD_COUNT = 5;
 
     private final Callback callback;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -69,6 +75,7 @@ public final class PlayableStreamFilter {
     private AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicInteger activeProbes = new AtomicInteger(0);
     private final AtomicInteger submittedProbes = new AtomicInteger(0);
+    private final AtomicInteger fhdVerifiedCount = new AtomicInteger(0);
 
     public PlayableStreamFilter(Callback callback) {
         this.callback = callback;
@@ -107,6 +114,25 @@ public final class PlayableStreamFilter {
         return preloadedMap.get(itemKey(video));
     }
 
+    public String getQualityLabel(Movie.Video video) {
+        Preloaded pre = getPreloaded(video);
+        return pre == null || pre.quality == null ? "" : pre.quality.label();
+    }
+
+    public int getQualityRank(Movie.Video video) {
+        Preloaded pre = getPreloaded(video);
+        return pre == null || pre.quality == null ? VideoQuality.Tier.UNKNOWN.rank : pre.quality.tier.rank;
+    }
+
+    public long getLatencyMs(Movie.Video video) {
+        Preloaded pre = getPreloaded(video);
+        return pre == null || pre.latencyMs <= 0 ? Long.MAX_VALUE : pre.latencyMs;
+    }
+
+    public boolean isEarlyStopped() {
+        return fhdVerifiedCount.get() >= EARLY_STOP_FHD_COUNT;
+    }
+
     /** 开始新搜索前重置全部状态与探测线程 */
     public synchronized void reset() {
         cancelPool();
@@ -117,6 +143,7 @@ public final class PlayableStreamFilter {
         searchCompleted = false;
         activeProbes.set(0);
         submittedProbes.set(0);
+        fhdVerifiedCount.set(0);
         cancelled = new AtomicBoolean(false);
         probePool = Executors.newFixedThreadPool(PROBE_THREADS);
     }
@@ -159,21 +186,26 @@ public final class PlayableStreamFilter {
         });
 
         for (final Movie.Video video : toProbe) {
-            if (token.get()) break;
+            if (token.get() || isEarlyStopped()) break;
             if (submittedProbes.incrementAndGet() > MAX_PROBES_PER_SEARCH) break;
             activeProbes.incrementAndGet();
             try {
                 pool.execute(() -> {
                     try {
-                        if (token.get()) return;
+                        if (token.get() || isEarlyStopped()) return;
                         VodInfo info = SourceFetcher.ensureDetail(video, token);
-                        if (info == null || token.get()) {
+                        if (info == null || token.get() || isEarlyStopped()) {
                             return;
                         }
                         StreamProbe.Result res = StreamProbe.probeVod(
                                 info, video.sourceKey, 2, StreamProbe.ProbeMode.LIGHT, null, token);
                         if (res.isPlayable() && !token.get()) {
-                            preloadedMap.put(itemKey(video), new Preloaded(info, res.matchedFlag));
+                            preloadedMap.put(itemKey(video), new Preloaded(info, res.matchedFlag, res.quality, res.latencyMs));
+                            if (res.quality != null
+                                    && (res.quality.tier == VideoQuality.Tier.UHD_4K
+                                    || res.quality.tier == VideoQuality.Tier.FHD_1080P)) {
+                                fhdVerifiedCount.incrementAndGet();
+                            }
                             int pCount;
                             int tCount;
                             synchronized (PlayableStreamFilter.this) {

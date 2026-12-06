@@ -42,11 +42,18 @@ public final class SearchResultMerger {
     /** @return 合并后列表是否从空变为非空 */
     public static boolean merge(BaseQuickAdapter<Movie.Video, ?> adapter, RecyclerView list,
                                 List<Movie.Video> incoming, String query, Map<String, Long> elapsed) {
+        return merge(adapter, list, incoming, query, elapsed, null);
+    }
+
+    /** 按片名匹配度、实测清晰度档位与试播测速延迟综合排序并入列表 */
+    public static boolean merge(BaseQuickAdapter<Movie.Video, ?> adapter, RecyclerView list,
+                                List<Movie.Video> incoming, String query, Map<String, Long> elapsed,
+                                PlayableStreamFilter filter) {
         if (incoming == null || incoming.isEmpty()) return false;
         SourceRanker.Quality quality = SiteQualityStore.quality();
         List<Movie.Video> data = adapter.getData();
         if (data.isEmpty()) {
-            adapter.setNewData(SourceRanker.rank(incoming, VIDEO_KEYS, query, quality, elapsed));
+            adapter.setNewData(rankWithQuality(incoming, query, quality, elapsed, filter));
             return true;
         }
         int keep = 0;
@@ -59,13 +66,35 @@ public final class SearchResultMerger {
         int oldTail = data.size() - keep;
         List<Movie.Video> tail = new ArrayList<>(data.subList(keep, data.size()));
         tail.addAll(incoming);
-        List<Movie.Video> rankedTail = SourceRanker.rank(tail, VIDEO_KEYS, query, quality, elapsed);
+        List<Movie.Video> rankedTail = rankWithQuality(tail, query, quality, elapsed, filter);
         data.subList(keep, data.size()).clear();
         data.addAll(rankedTail);
         int start = keep + adapter.getHeaderLayoutCount();
         if (oldTail > 0) adapter.notifyItemRangeChanged(start, oldTail);
         adapter.notifyItemRangeInserted(start + oldTail, rankedTail.size() - oldTail);
         return false;
+    }
+
+    /** 按片名匹配度 → 实测清晰度档位 → 实测试播延迟 → 站点质量分排序 */
+    public static List<Movie.Video> rankWithQuality(List<Movie.Video> items, String query,
+                                                    SourceRanker.Quality quality, Map<String, Long> elapsed,
+                                                    PlayableStreamFilter filter) {
+        if (filter == null) {
+            return SourceRanker.rank(items, VIDEO_KEYS, query, quality, elapsed);
+        }
+        List<Movie.Video> out = new ArrayList<>(items);
+        final java.util.Comparator<Movie.Video> baseCmp = SourceRanker.comparator(VIDEO_KEYS, query, quality, elapsed);
+        java.util.Collections.sort(out, (a, b) -> {
+            int m = Integer.compare(SourceRanker.titleMatch(query, b.name), SourceRanker.titleMatch(query, a.name));
+            if (m != 0) return m;
+            int qr = Integer.compare(filter.getQualityRank(b), filter.getQualityRank(a));
+            if (qr != 0) return qr;
+            long la = filter.getLatencyMs(a);
+            long lb = filter.getLatencyMs(b);
+            if (la != lb) return Long.compare(la, lb);
+            return baseCmp.compare(a, b);
+        });
+        return out;
     }
 
     /** 生成同名候选 token 并放进 bundle */

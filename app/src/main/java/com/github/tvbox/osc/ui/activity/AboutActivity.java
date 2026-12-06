@@ -1,21 +1,35 @@
 package com.github.tvbox.osc.ui.activity;
 
+import android.content.Intent;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.github.tvbox.osc.BuildConfig;
 import com.github.tvbox.osc.R;
+import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.commercial.MonetizationManager;
+import com.github.tvbox.osc.server.ControlManager;
+import com.github.tvbox.osc.ui.dialog.ApiDialog;
 import com.github.tvbox.osc.ui.dialog.TipDialog;
 import com.github.tvbox.osc.ui.tv.Motion;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.MD5;
+import com.orhanobut.hawk.Hawk;
+
+import java.io.File;
 
 /**
  * 关于页：应用名、版本和 about_content（简介、内容声明、隐私、开源说明）。
- * 设置页整体移除后由它顶替首页右上角入口，匿名统计开关也搬到这里。本轮不提供“检查更新”。
+ * 设置页整体移除后由它承载使用声明、检查更新、自定义配置源与匿名统计开关。
  */
 public class AboutActivity extends BaseActivity {
+
+    private View resetSourceBtn;
+    private TextView sourceStatusView;
 
     @Override
     protected int getLayoutResID() {
@@ -31,6 +45,9 @@ public class AboutActivity extends BaseActivity {
 
         View disclaimerBtn = findViewById(R.id.aboutDisclaimer);
         View updateBtn = findViewById(R.id.aboutUpdate);
+        View customSourceBtn = findViewById(R.id.aboutCustomSource);
+        resetSourceBtn = findViewById(R.id.aboutResetSource);
+        sourceStatusView = findViewById(R.id.aboutSourceStatus);
         TextView analytics = findViewById(R.id.aboutAnalytics);
         View.OnFocusChangeListener buttonFocus = (v, hasFocus) -> {
             if (hasFocus) Motion.focusButton(v);
@@ -38,6 +55,8 @@ public class AboutActivity extends BaseActivity {
         };
         disclaimerBtn.setOnFocusChangeListener(buttonFocus);
         updateBtn.setOnFocusChangeListener(buttonFocus);
+        customSourceBtn.setOnFocusChangeListener(buttonFocus);
+        resetSourceBtn.setOnFocusChangeListener(buttonFocus);
         analytics.setOnFocusChangeListener(buttonFocus);
 
         disclaimerBtn.setOnClickListener(v -> {
@@ -48,6 +67,59 @@ public class AboutActivity extends BaseActivity {
         updateBtn.setOnClickListener(v -> {
             FastClickCheckUtil.check(v);
             com.github.tvbox.osc.update.UpdateManager.checkManually(this);
+        });
+
+        refreshSourceStatus();
+        customSourceBtn.setOnClickListener(v -> {
+            FastClickCheckUtil.check(v);
+            try {
+                ControlManager.get().startServer();
+            } catch (Throwable ignored) {
+            }
+            ApiDialog dialog = new ApiDialog(this);
+            dialog.setOnListener(api -> {
+                if (TextUtils.isEmpty(api)) return;
+                Hawk.put(HawkConfig.API_URL, api);
+                Hawk.put(HawkConfig.HOME_API, "");
+                Toast.makeText(this, R.string.about_source_updated, Toast.LENGTH_SHORT).show();
+                reloadAppWithNewConfig();
+            });
+            dialog.show();
+        });
+
+        resetSourceBtn.setOnClickListener(v -> {
+            FastClickCheckUtil.check(v);
+            final TipDialog[] holder = new TipDialog[1];
+            holder[0] = new TipDialog(this,
+                    getString(R.string.about_reset_source_confirm),
+                    getString(R.string.about_reset_source),
+                    getString(R.string.hm_cancel),
+                    new TipDialog.OnListener() {
+                        @Override
+                        public void left() {
+                            holder[0].dismiss();
+                            String defaultUrl = getString(R.string.app_source);
+                            Hawk.put(HawkConfig.API_URL, defaultUrl);
+                            Hawk.put(HawkConfig.HOME_API, "");
+                            try {
+                                File cache = new File(getFilesDir().getAbsolutePath() + "/" + MD5.encode(defaultUrl));
+                                if (cache.exists()) cache.delete();
+                            } catch (Throwable ignored) {
+                            }
+                            Toast.makeText(AboutActivity.this, R.string.about_source_updated, Toast.LENGTH_SHORT).show();
+                            reloadAppWithNewConfig();
+                        }
+
+                        @Override
+                        public void right() {
+                            holder[0].dismiss();
+                        }
+
+                        @Override
+                        public void cancel() {
+                        }
+                    });
+            holder[0].show();
         });
 
         updateAnalyticsText(analytics);
@@ -88,5 +160,30 @@ public class AboutActivity extends BaseActivity {
     private void updateAnalyticsText(TextView view) {
         view.setText(getString(R.string.about_analytics,
                 MonetizationManager.analyticsAllowed() ? "已开启" : "已关闭"));
+    }
+
+    private void refreshSourceStatus() {
+        String defaultUrl = getString(R.string.app_source);
+        String currentUrl = Hawk.get(HawkConfig.API_URL, defaultUrl);
+        boolean isCustom = !TextUtils.isEmpty(currentUrl) && !currentUrl.equals(defaultUrl);
+        if (resetSourceBtn != null) {
+            resetSourceBtn.setVisibility(isCustom ? View.VISIBLE : View.GONE);
+        }
+        if (sourceStatusView != null) {
+            if (isCustom) {
+                sourceStatusView.setText(getString(R.string.about_custom_source_active, currentUrl));
+            } else {
+                sourceStatusView.setText(R.string.about_custom_source_hint);
+            }
+        }
+    }
+
+    private void reloadAppWithNewConfig() {
+        ApiConfig.get().clearLoader();
+        Intent intent = new Intent(this, HomeActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        intent.putExtra("useCache", false);
+        startActivity(intent);
+        finish();
     }
 }

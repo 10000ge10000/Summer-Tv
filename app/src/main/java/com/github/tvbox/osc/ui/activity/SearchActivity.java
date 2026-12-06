@@ -1,12 +1,9 @@
 package com.github.tvbox.osc.ui.activity;
 
 import android.app.Activity;
-import android.app.UiModeManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.pm.ActivityInfo;
-import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
@@ -55,6 +52,8 @@ import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.tv.QRCodeGen;
 import com.github.tvbox.osc.ui.tv.widget.CustomEditText;
 import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
+import com.github.tvbox.osc.util.ContentSafetyFilter;
+import com.github.tvbox.osc.util.EpisodeMatcher;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlayableStreamFilter;
@@ -99,8 +98,6 @@ import me.jessyan.autosize.utils.AutoSizeUtils;
  * @description:
  */
 public class SearchActivity extends BaseActivity {
-    private LinearLayout searchRoot;
-    private LinearLayout searchLeftPanel;
     private LinearLayout llLayout;
     private TvRecyclerView mGridView;
     private TvRecyclerView mGridViewWord;
@@ -147,87 +144,10 @@ public class SearchActivity extends BaseActivity {
 
     @Override
     protected void init() {
-        applyPreferredOrientation();
         disableKeyboard(SearchActivity.this);
         initView();
         initViewModel();
         initData();
-    }
-
-    private boolean isTelevisionDevice() {
-        UiModeManager uiModeManager = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
-        return uiModeManager != null
-                && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
-    }
-
-    private void applyPreferredOrientation() {
-        if (isTelevisionDevice()) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        } else {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        }
-    }
-
-    private void applyOrientationLayout() {
-        if (searchRoot == null || searchLeftPanel == null || llLayout == null) {
-            return;
-        }
-        // LoadSir 会用 LoadLayout(FrameLayout) 包裹 llLayout，需取直接挂在 searchRoot 下的容器调整 LayoutParams
-        View rightContainer = llLayout;
-        while (rightContainer.getParent() instanceof View && rightContainer.getParent() != searchRoot) {
-            rightContainer = (View) rightContainer.getParent();
-        }
-        ViewGroup.LayoutParams leftRaw = searchLeftPanel.getLayoutParams();
-        ViewGroup.LayoutParams rightRaw = rightContainer.getLayoutParams();
-        if (!(leftRaw instanceof LinearLayout.LayoutParams) || !(rightRaw instanceof LinearLayout.LayoutParams)) {
-            return;
-        }
-        boolean portrait = getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
-        searchRoot.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams leftLp = (LinearLayout.LayoutParams) leftRaw;
-        LinearLayout.LayoutParams rightLp = (LinearLayout.LayoutParams) rightRaw;
-        if (portrait) {
-            leftLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            leftLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-            rightLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            rightLp.height = 0;
-            rightLp.weight = 1f;
-            rightLp.setMarginStart(0);
-            rightLp.leftMargin = 0;
-            rightLp.topMargin = getResources().getDimensionPixelSize(R.dimen.vs_15);
-            if (keyboard != null) {
-                keyboard.setVisibility(View.GONE);
-            }
-            if (llWord != null) {
-                llWord.setVisibility(View.GONE);
-            }
-            enableKeyboard(SearchActivity.this);
-        } else {
-            leftLp.width = getResources().getDimensionPixelSize(R.dimen.vs_420);
-            leftLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            rightLp.width = 0;
-            rightLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            rightLp.weight = 1f;
-            int margin = getResources().getDimensionPixelSize(R.dimen.vs_25);
-            rightLp.setMarginStart(margin);
-            rightLp.leftMargin = margin;
-            rightLp.topMargin = 0;
-            View remoteRootView = findViewById(R.id.remoteRoot);
-            if (keyboard != null && (remoteRootView == null || remoteRootView.getVisibility() != View.VISIBLE)) {
-                keyboard.setVisibility(View.VISIBLE);
-            }
-            if (llWord != null && (mGridView == null || mGridView.getVisibility() != View.VISIBLE)) {
-                llWord.setVisibility(View.VISIBLE);
-            }
-        }
-        searchLeftPanel.setLayoutParams(leftLp);
-        rightContainer.setLayoutParams(rightLp);
-    }
-
-    @Override
-    public void onConfigurationChanged(@NonNull Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        applyOrientationLayout();
     }
 
     /*
@@ -287,8 +207,6 @@ public class SearchActivity extends BaseActivity {
 
     private void initView() {
         EventBus.getDefault().register(this);
-        searchRoot = findViewById(R.id.searchRoot);
-        searchLeftPanel = findViewById(R.id.searchLeftPanel);
         llLayout = findViewById(R.id.llLayout);
         llWord = findViewById(R.id.llWord);
         etSearch = findViewById(R.id.etSearch);
@@ -309,7 +227,7 @@ public class SearchActivity extends BaseActivity {
                 if (!streamFilter.isPlayableOnly() || isFinishing()) return;
                 List<Movie.Video> single = new ArrayList<>(1);
                 single.add(video);
-                if (SearchResultMerger.merge(searchAdapter, mGridView, single, searchTitle, siteElapsed)) {
+                if (SearchResultMerger.merge(searchAdapter, mGridView, single, searchTitle, siteElapsed, streamFilter)) {
                     showSearchResultsPane();
                 }
             }
@@ -385,7 +303,7 @@ public class SearchActivity extends BaseActivity {
 
             @Override
             public void onItemClick(TvRecyclerView parent, View itemView, int position) {
-
+                openSearchResultAt(itemView, position);
             }
         });
         mGridView.setHasFixedSize(true);
@@ -396,36 +314,12 @@ public class SearchActivity extends BaseActivity {
         else
             mGridView.setLayoutManager(new V7GridLayoutManager(this.mContext, 4));
         searchAdapter = new SearchAdapter();
+        searchAdapter.setQualityLabelProvider(video -> streamFilter == null ? "" : streamFilter.getQualityLabel(video));
         mGridView.setAdapter(searchAdapter);
         searchAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
             @Override
             public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
-                FastClickCheckUtil.check(view);
-                Movie.Video video = searchAdapter.getData().get(position);
-                if (video != null) {
-                    try {
-                        if (sourceViewModel != null) {
-                            pauseRunnable = sourceViewModel.shutdownNow();
-                            JsLoader.stopAll();
-                            sourceViewModel.destroyExecutor();
-                        }
-                    } catch (Throwable th) {
-                        th.printStackTrace();
-                    }
-                    Bundle bundle = new Bundle();
-                    bundle.putString("id", video.id);
-                    bundle.putString("sourceKey", video.sourceKey);
-                    if (streamFilter != null) {
-                        PlayableStreamFilter.Preloaded pre = streamFilter.getPreloaded(video);
-                        if (pre != null) {
-                            String token = SmartSourceResolver.putPreloadedVod(pre.vodInfo);
-                            if (token != null) bundle.putString(SmartSourceResolver.EXTRA_PRELOADED_TOKEN, token);
-                            if (pre.matchedFlag != null) bundle.putString(SmartSourceResolver.EXTRA_PREFERRED_FLAG, pre.matchedFlag);
-                        }
-                    }
-                    SearchResultMerger.putCandidates(bundle, new ArrayList<>(searchAdapter.getData()), video);
-                    jumpActivity(DetailActivity.class, bundle);
-                }
+                openSearchResultAt(view, position);
             }
         });
         tvSearch.setOnClickListener(new View.OnClickListener() {
@@ -709,7 +603,6 @@ public class SearchActivity extends BaseActivity {
                 }
             }
         });
-        applyOrientationLayout();
     }
 
     private void initViewModel() {
@@ -885,13 +778,48 @@ public class SearchActivity extends BaseActivity {
         mGridView.setVisibility(View.VISIBLE);
     }
 
+    private long lastResultOpenAt = 0L;
+
+    private void openSearchResultAt(View view, int position) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastResultOpenAt < 450L) return;
+        if (position < 0 || position >= searchAdapter.getData().size()) return;
+        Movie.Video video = searchAdapter.getData().get(position);
+        if (video == null) return;
+        lastResultOpenAt = now;
+        if (view != null) FastClickCheckUtil.check(view);
+        try {
+            if (sourceViewModel != null) {
+                pauseRunnable = sourceViewModel.shutdownNow();
+                JsLoader.stopAll();
+                sourceViewModel.destroyExecutor();
+            }
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+        Bundle bundle = new Bundle();
+        bundle.putString("id", video.id);
+        bundle.putString("sourceKey", video.sourceKey);
+        if (streamFilter != null) {
+            PlayableStreamFilter.Preloaded pre = streamFilter.getPreloaded(video);
+            if (pre != null) {
+                String token = SmartSourceResolver.putPreloadedVod(pre.vodInfo);
+                if (token != null) bundle.putString(SmartSourceResolver.EXTRA_PRELOADED_TOKEN, token);
+                if (pre.matchedFlag != null) bundle.putString(SmartSourceResolver.EXTRA_PREFERRED_FLAG, pre.matchedFlag);
+            }
+        }
+        SearchResultMerger.putCandidates(bundle, new ArrayList<>(searchAdapter.getData()), video);
+        jumpActivity(DetailActivity.class, bundle);
+    }
+
     private void rebuildSearchList() {
         if (streamFilter == null) return;
         List<Movie.Video> source = streamFilter.isPlayableOnly()
                 ? streamFilter.getVerifiedItems()
                 : streamFilter.getAllItems();
-        List<Movie.Video> ranked = SourceRanker.rank(source, SearchResultMerger.VIDEO_KEYS,
-                searchTitle, SiteQualityStore.quality(), siteElapsed);
+        List<Movie.Video> ranked = SearchResultMerger.rankWithQuality(source,
+                searchTitle, SiteQualityStore.quality(), siteElapsed,
+                streamFilter.isPlayableOnly() ? streamFilter : null);
         searchAdapter.setNewData(ranked);
         if (!ranked.isEmpty()) {
             showSearchResultsPane();
@@ -959,21 +887,24 @@ public class SearchActivity extends BaseActivity {
                 continue;
             }
             siteKey.add(bean.getKey());
-            allRunCount.incrementAndGet();
         }
         if (siteKey.size() <= 0) {
             Toast.makeText(mContext, getString(R.string.search_site), Toast.LENGTH_SHORT).show();
             //showEmpty();
             return;
         }
-
-        for (String key : siteKey) {
-            sourceViewModel.execute(new Runnable() {
-                @Override
-                public void run() {
-                    sourceViewModel.getSearch(key, searchTitle);
-                }
-            });
+        List<String> queries = EpisodeMatcher.buildSearchQueries(searchTitle);
+        if (queries.isEmpty()) queries.add(searchTitle);
+        allRunCount.set(siteKey.size() * queries.size());
+        for (final String q : queries) {
+            for (final String key : siteKey) {
+                sourceViewModel.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        sourceViewModel.getSearch(key, q);
+                    }
+                });
+            }
         }
     }
 
@@ -982,17 +913,22 @@ public class SearchActivity extends BaseActivity {
             List<Movie.Video> data = new ArrayList<>();
             long elapsed = SystemClock.elapsedRealtime() - searchStartAt;
             for (Movie.Video video : absXml.movie.videoList) {
+                if (video == null) continue;
+                if (ContentSafetyFilter.isBlockedRecord(video.sourceKey, video.type, video.name)) continue;
+                if (!EpisodeMatcher.isRelevantSearchResult(searchTitle, video.name)) continue;
                 data.add(video);
                 if (video.sourceKey != null && !siteElapsed.containsKey(video.sourceKey)) {
                     siteElapsed.put(video.sourceKey, elapsed);
                 }
             }
-            if (streamFilter != null) {
-                streamFilter.submit(data, searchTitle);
-            }
-            if (streamFilter == null || !streamFilter.isPlayableOnly()) {
-                if (SearchResultMerger.merge(searchAdapter, mGridView, data, searchTitle, siteElapsed)) {
-                    showSearchResultsPane();
+            if (!data.isEmpty()) {
+                if (streamFilter != null) {
+                    streamFilter.submit(data, searchTitle);
+                }
+                if (streamFilter == null || !streamFilter.isPlayableOnly()) {
+                    if (SearchResultMerger.merge(searchAdapter, mGridView, data, searchTitle, siteElapsed)) {
+                        showSearchResultsPane();
+                    }
                 }
             }
         }

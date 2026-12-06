@@ -28,11 +28,19 @@ public class ContentSafetyFilterTest {
         assertTrue(ContentSafetyFilter.isBlockedRecord("dyttzy", "伦理片", "某片"));
         assertTrue(ContentSafetyFilter.isBlockedRecord("dyttzy", "福利", "某片"));
         assertTrue(ContentSafetyFilter.isBlockedRecord("dyttzy", "三级片", "某片"));
+        assertTrue(ContentSafetyFilter.isBlockedRecord("zuid", "写真热舞", "某片"));
+        assertTrue(ContentSafetyFilter.isBlockedRecord("zuid", "港台三级", "某片"));
+        assertTrue(ContentSafetyFilter.isBlockedRecord("zuid", "日本伦理", "某片"));
+        assertTrue(ContentSafetyFilter.isBlockedRecord("mdzy", "里番动漫", "某片"));
+        assertTrue(ContentSafetyFilter.isBlockedRecord("bfzy", "理论片", "某片"));
         assertTrue(ContentSafetyFilter.isBlockedRecord("rycj", "电影解说", "欢迎来龙餐馆[电影解说]"));
         assertTrue(ContentSafetyFilter.isBlockedRecord("myzy", "剧情片", "欢迎来龙餐馆"));
 
         assertFalse(ContentSafetyFilter.isBlockedRecord("dyttzy", "战争片", "欢迎来龙餐馆"));
         assertFalse(ContentSafetyFilter.isBlockedRecord("ffzy", "剧情片", "欢迎来龙餐馆"));
+        assertFalse(ContentSafetyFilter.isBlockedRecord("bfzy", "欧美剧", "怪奇物语第二季"));
+        assertFalse(ContentSafetyFilter.isBlockedRecord("ffzy", "国产剧", "两京十五日"));
+        assertFalse(ContentSafetyFilter.isBlockedRecord("ffzy", "泰剧", "午夜规则"));
     }
 
     @Test

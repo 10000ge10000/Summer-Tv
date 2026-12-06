@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.util;
 
 import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -88,7 +89,7 @@ public final class EpisodeMatcher {
     private static final Pattern TITLE_SEASON_EN = Pattern.compile(
             "(?i)(?:\\bseason\\s*(\\d{1,2})\\b|\\bs(\\d{1,2})\\b(?!e\\d))");
     private static final Pattern TITLE_TRAILING_SEASON = Pattern.compile(
-            "\\s+(\\d{1,2})$");
+            "(?:\\s+|(?<=[\\u4E00-\\u9FA5]))(\\d{1,2})$");
     private static final Pattern TITLE_DUBBED = Pattern.compile(
             "(?i)(国语版|粤语版|国粤双语|国语|粤语|普通话版)");
     private static final Pattern TITLE_SUFFIX_NOISE = Pattern.compile(
@@ -223,6 +224,62 @@ public final class EpisodeMatcher {
             return 1;
         }
         return 0;
+    }
+
+    /**
+     * 判断一条搜索结果是否与用户查询相关（过滤采集站查无结果时兜底吐出的无关最新列表，以及多季搜索的明确串季）。
+     */
+    public static boolean isRelevantSearchResult(String query, String candidateTitle) {
+        if (query == null || candidateTitle == null) return false;
+        String trimmedQuery = query.trim();
+        if (trimmedQuery.isEmpty()) return true;
+        TitleKey qk = titleKey(trimmedQuery);
+        TitleKey ck = titleKey(candidateTitle);
+        if (qk.base.isEmpty() || ck.base.isEmpty()) {
+            String qNorm = normalizeLettersDigits(trimmedQuery);
+            String cNorm = normalizeLettersDigits(candidateTitle);
+            return !qNorm.isEmpty() && cNorm.contains(qNorm);
+        }
+        boolean baseMatches = ck.base.contains(qk.base)
+                || (ck.base.length() >= 2 && qk.base.contains(ck.base));
+        if (!baseMatches) {
+            return false;
+        }
+        if (qk.season > 0) {
+            if (ck.season > 0 && ck.season != qk.season) {
+                return false;
+            }
+            if (qk.season >= 2 && ck.season == 0 && !ck.annual && ck.range == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 构造搜索词列表：始终保留原词；若用户搜索带季号（如「怪奇物语第二季」），
+     * 追加去季号后的核心剧名（如「怪奇物语」），解决部分站点因空格/阿拉伯数字差异查不到的问题。
+     */
+    public static List<String> buildSearchQueries(String rawQuery) {
+        List<String> queries = new ArrayList<>();
+        if (rawQuery == null) return queries;
+        String trimmed = rawQuery.trim();
+        if (trimmed.isEmpty()) return queries;
+        queries.add(trimmed);
+
+        TitleKey qk = titleKey(trimmed);
+        if (qk.season > 0) {
+            String stripped = Normalizer.normalize(trimmed, Normalizer.Form.NFKC);
+            stripped = ZERO_WIDTH.matcher(stripped).replaceAll("").trim();
+            stripped = TITLE_SEASON_CN.matcher(stripped).replaceAll(" ").trim();
+            stripped = TITLE_SEASON_EN.matcher(stripped).replaceAll(" ").trim();
+            stripped = TITLE_TRAILING_SEASON.matcher(stripped).replaceAll("").trim();
+            stripped = stripped.replaceAll("\\s+", " ").trim();
+            if (stripped.length() >= 2 && !stripped.equalsIgnoreCase(trimmed)) {
+                queries.add(stripped);
+            }
+        }
+        return queries;
     }
 
     /** 解析单集名称中的正片/非正片属性、集号、季集、区间或综艺日期。 */
