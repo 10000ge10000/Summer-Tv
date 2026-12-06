@@ -46,6 +46,9 @@ public class HomePageAdapter extends FragmentPagerAdapter {
 
     @Override
     public int getItemPosition(Object object) {
+        if (list != null && list.indexOf(object) >= 0) {
+            return POSITION_UNCHANGED;
+        }
         return POSITION_NONE;
     }
 

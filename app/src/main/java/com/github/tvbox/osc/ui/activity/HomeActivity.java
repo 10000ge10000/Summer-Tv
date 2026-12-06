@@ -457,9 +457,21 @@ public class HomeActivity extends BaseActivity {
                 List<MovieSort.SortData> nextCategories = (absXml != null && absXml.classes != null && absXml.classes.sortList != null)
                         ? buildHomeCategories(absXml.classes.sortList)
                         : buildHomeCategories(new ArrayList<>());
-                if (!sameCategoryIds(sortAdapter.getData(), nextCategories) || fragments.isEmpty()) {
+                if (pageAdapter == null || fragments.isEmpty() || sortAdapter.getData().isEmpty()) {
                     sortAdapter.setNewData(nextCategories);
                     initViewPager(absXml);
+                } else {
+                    boolean added = false;
+                    for (MovieSort.SortData cat : nextCategories) {
+                        if (cat != null && !containsCategoryId(sortAdapter.getData(), cat.id)) {
+                            sortAdapter.addData(cat);
+                            fragments.add(GridFragment.newInstance(cat));
+                            added = true;
+                        }
+                    }
+                    if (added) {
+                        pageAdapter.notifyDataSetChanged();
+                    }
                 }
                 // takagen99 : Switch to show / hide source title
                 SourceBean home = ApiConfig.get().getHomeSourceBean();
@@ -471,6 +483,14 @@ public class HomeActivity extends BaseActivity {
                 }
             }
         });
+    }
+
+    private static boolean containsCategoryId(List<MovieSort.SortData> list, String id) {
+        if (list == null || id == null) return false;
+        for (MovieSort.SortData s : list) {
+            if (s != null && id.equals(s.id)) return true;
+        }
+        return false;
     }
 
     private static boolean sameCategoryIds(List<MovieSort.SortData> a, List<MovieSort.SortData> b) {
@@ -746,6 +766,13 @@ public class HomeActivity extends BaseActivity {
 
     private void initViewPager(AbsSortXml absXml) {
         setPosterBrowseMode(false);
+        if (mViewPager.getAdapter() != null) {
+            mViewPager.setAdapter(null);
+            try {
+                getSupportFragmentManager().executePendingTransactions();
+            } catch (Throwable ignored) {
+            }
+        }
         if (sortAdapter.getData().size() > 0) {
             fragments.clear();
             currentSelected = Math.min(currentSelected, sortAdapter.getData().size() - 1);
