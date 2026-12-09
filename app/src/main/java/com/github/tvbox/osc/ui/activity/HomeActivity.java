@@ -655,6 +655,16 @@ public class HomeActivity extends BaseActivity {
                 mHandler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
+                        if (!useCacheConfig) {
+                            String defaultUrl = getString(R.string.app_source);
+                            String currentUrl = Hawk.get(HawkConfig.API_URL, defaultUrl);
+                            if (!android.text.TextUtils.isEmpty(currentUrl) && !currentUrl.equals(defaultUrl)) {
+                                int siteCount = ApiConfig.get().getSourceBeanList() == null ? 0 : ApiConfig.get().getSourceBeanList().size();
+                                Toast.makeText(HomeActivity.this,
+                                        getString(R.string.about_custom_source_loaded_toast, siteCount),
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        }
                         initData();
                     }
                 }, 50);

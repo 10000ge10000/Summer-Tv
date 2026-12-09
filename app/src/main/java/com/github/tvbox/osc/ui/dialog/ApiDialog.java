@@ -12,6 +12,7 @@ import androidx.annotation.NonNull;
 
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.live.LiveRepository;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.adapter.ApiHistoryDialogAdapter;
@@ -22,6 +23,7 @@ import com.hjq.permissions.OnPermissionCallback;
 import com.hjq.permissions.XXPermissions;
 import com.orhanobut.hawk.Hawk;
 
+import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 import org.jetbrains.annotations.NotNull;
@@ -44,6 +46,22 @@ public class ApiDialog extends BaseDialog {
     private final EditText inputLive;
     private final EditText inputEPG;
     private final EditText inputProxy;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (!EventBus.getDefault().isRegistered(this)) {
+            EventBus.getDefault().register(this);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (EventBus.getDefault().isRegistered(this)) {
+            EventBus.getDefault().unregister(this);
+        }
+        super.onStop();
+    }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
@@ -81,6 +99,8 @@ public class ApiDialog extends BaseDialog {
         findViewById(R.id.inputSubmit).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                String oldApi = Hawk.get(HawkConfig.API_URL, "").trim();
+                String oldLive = Hawk.get(HawkConfig.LIVE_URL, "").trim();
                 String newApi = inputApi.getText().toString().trim();
                 String newLive = inputLive.getText().toString().trim();
                 String newEPG = inputEPG.getText().toString().trim();
@@ -91,17 +111,13 @@ public class ApiDialog extends BaseDialog {
                 } else if (newApi.startsWith("./")) {
                     newApi = newApi.replace("./", "clan://localhost/");
                 }
-                if (!newApi.isEmpty()) {
-                    ArrayList<String> history = Hawk.get(HawkConfig.API_HISTORY, new ArrayList<String>());
-                    if (!history.contains(newApi))
-                        history.add(0, newApi);
-                    if (history.size() > 20)
-                        history.remove(20);
-                    Hawk.put(HawkConfig.API_HISTORY, history);
-                    listener.onchange(newApi);
-                    dismiss();
+                if (newLive.startsWith("file://")) {
+                    newLive = newLive.replace("file://", "clan://localhost/");
+                } else if (newLive.startsWith("./")) {
+                    newLive = newLive.replace("./", "clan://localhost/");
                 }
-                // Capture Live input into Settings & Live History (max 20)
+
+                // 先保存直播源、EPG 与代理设置，避免 listener.onchange 触发重启前漏写
                 Hawk.put(HawkConfig.LIVE_URL, newLive);
                 if (!newLive.isEmpty()) {
                     ArrayList<String> liveHistory = Hawk.get(HawkConfig.LIVE_HISTORY, new ArrayList<String>());
@@ -111,7 +127,11 @@ public class ApiDialog extends BaseDialog {
                         liveHistory.remove(20);
                     Hawk.put(HawkConfig.LIVE_HISTORY, liveHistory);
                 }
-                // Capture EPG input into Settings
+                boolean liveChanged = !oldLive.equals(newLive);
+                if (liveChanged) {
+                    LiveRepository.get().markStale();
+                }
+
                 Hawk.put(HawkConfig.EPG_URL, newEPG);
                 if (!newEPG.isEmpty()) {
                     ArrayList<String> EPGHistory = Hawk.get(HawkConfig.EPG_HISTORY, new ArrayList<String>());
@@ -121,8 +141,35 @@ public class ApiDialog extends BaseDialog {
                         EPGHistory.remove(20);
                     Hawk.put(HawkConfig.EPG_HISTORY, EPGHistory);
                 }
-                // Capture oroxy server input into Settings
                 Hawk.put(HawkConfig.PROXY_SERVER, newProxyServer);
+
+                boolean apiChanged = !newApi.isEmpty() && !newApi.equals(oldApi);
+                if (apiChanged) {
+                    ArrayList<String> history = Hawk.get(HawkConfig.API_HISTORY, new ArrayList<String>());
+                    if (!history.contains(newApi))
+                        history.add(0, newApi);
+                    if (history.size() > 20)
+                        history.remove(20);
+                    Hawk.put(HawkConfig.API_HISTORY, history);
+                    if (listener != null) {
+                        listener.onchange(newApi);
+                    }
+                    dismiss();
+                } else if (liveChanged) {
+                    Toast.makeText(getContext(),
+                            newLive.isEmpty() ? R.string.about_live_cleared : R.string.about_live_updated,
+                            Toast.LENGTH_SHORT).show();
+                    if (savedListener != null) {
+                        savedListener.onSaved();
+                    }
+                    dismiss();
+                } else {
+                    Toast.makeText(getContext(), R.string.about_config_saved_no_change, Toast.LENGTH_SHORT).show();
+                    if (savedListener != null) {
+                        savedListener.onSaved();
+                    }
+                    dismiss();
+                }
             }
         });
         findViewById(R.id.apiHistory).setOnClickListener(new View.OnClickListener() {
@@ -170,6 +217,7 @@ public class ApiDialog extends BaseDialog {
                     public void click(String liveURL) {
                         inputLive.setText(liveURL);
                         Hawk.put(HawkConfig.LIVE_URL, liveURL);
+                        LiveRepository.get().markStale();
                         dialog.dismiss();
                     }
 
@@ -252,9 +300,18 @@ public class ApiDialog extends BaseDialog {
         this.listener = listener;
     }
 
+    public void setOnSavedListener(OnSavedListener savedListener) {
+        this.savedListener = savedListener;
+    }
+
     OnListener listener = null;
+    OnSavedListener savedListener = null;
 
     public interface OnListener {
         void onchange(String api);
+    }
+
+    public interface OnSavedListener {
+        void onSaved();
     }
 }

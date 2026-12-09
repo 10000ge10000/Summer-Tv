@@ -8,12 +8,15 @@ import com.github.catvod.net.OkHttp;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.bean.LiveChannelGroup;
+import com.github.tvbox.osc.server.ControlManager;
+import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.LiveSourceMemory;
 import com.github.tvbox.osc.util.MD5;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.orhanobut.hawk.Hawk;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -44,7 +47,8 @@ import okhttp3.Response;
  * 解析在后台线程完成，结果通过回调交给主线程。远程刷新或配置变化只把列表标记为过期，
  * 下次进入直播时重新加载，不会改动正在播放的列表。
  *
- * <p>直播源固化，不读取用户自定义的直播地址（HawkConfig.LIVE_URL）。
+ * <p>若用户在「关于 → 自定义配置源」中填写了自定义直播源（{@code HawkConfig.LIVE_URL}），
+ * 则优先加载并展示该自定义源；下载或解析失败时自动回退到内置直播源。
  */
 public final class LiveRepository {
 
@@ -155,13 +159,27 @@ public final class LiveRepository {
     /** 后台线程：读取并合并所有来源 */
     private List<LiveChannelGroup> buildGroups() {
         List<LiveSourceParser.Entry> entries = new ArrayList<>();
-        appendEntries(entries, "remote", readRemoteLive(), false);
-        appendEntries(entries, "verified", readRaw(R.raw.verified_live_fallback), false);
-        appendEntries(entries, "curated", readRaw(R.raw.live_curated), false);
-        JsonArray inline = configInlineLives;
-        if (inline != null) entries.addAll(parseInlineLives(inline));
-        String url = configLiveUrl;
-        if (url != null) appendEntries(entries, "config", readConfigLive(url), true);
+        boolean usingCustomLive = false;
+        String customLiveUrl = Hawk.get(HawkConfig.LIVE_URL, "");
+        if (customLiveUrl != null && !customLiveUrl.trim().isEmpty()) {
+            String normalized = normalizeLiveUrl(customLiveUrl.trim());
+            String customContent = readCustomLive(normalized);
+            appendEntries(entries, "custom", customContent, true);
+            if (!entries.isEmpty()) {
+                usingCustomLive = true;
+            } else {
+                LOG.e("Custom live source empty or unreachable, falling back to built-in sources: " + normalized);
+            }
+        }
+        if (!usingCustomLive) {
+            appendEntries(entries, "remote", readRemoteLive(), false);
+            appendEntries(entries, "verified", readRaw(R.raw.verified_live_fallback), false);
+            appendEntries(entries, "curated", readRaw(R.raw.live_curated), false);
+            JsonArray inline = configInlineLives;
+            if (inline != null) entries.addAll(parseInlineLives(inline));
+            String url = configLiveUrl;
+            if (url != null) appendEntries(entries, "config", readConfigLive(url), true);
+        }
 
         String lineFormat = App.getInstance().getString(R.string.live_line_default_name);
         List<LiveChannelGroup> result = LiveGroupNormalizer.build(entries, lineFormat);
@@ -247,6 +265,43 @@ public final class LiveRepository {
             }
         }
         return readRaw(R.raw.user_result);
+    }
+
+    private static String normalizeLiveUrl(String url) {
+        String normalized = url;
+        if (normalized.startsWith("file://")) {
+            normalized = normalized.replace("file://", "clan://localhost/");
+        } else if (normalized.startsWith("./")) {
+            normalized = normalized.replace("./", "clan://localhost/");
+        }
+        if (normalized.startsWith("clan://localhost/")) {
+            try {
+                ControlManager.get().startServer();
+                normalized = normalized.replace("clan://localhost/", ControlManager.get().getAddress(true) + "file/");
+            } catch (Throwable ignored) {
+            }
+        }
+        return normalized;
+    }
+
+    /**
+     * 用户自定义直播源：优先拉取最新内容使保存后立即生效，拉取失败时回退到该 URL 的本地缓存。
+     */
+    private String readCustomLive(final String url) {
+        final File cache = new File(App.getInstance().getFilesDir(), CONFIG_CACHE_PREFIX + "custom_" + MD5.string2MD5(url) + ".txt");
+        String fresh = download(url);
+        if (fresh != null) {
+            writeCache(cache, fresh);
+            return fresh;
+        }
+        if (cache.isFile() && cache.length() > 0) {
+            try {
+                return readFile(cache);
+            } catch (IOException e) {
+                LOG.e("Read custom live cache failed: " + e.getMessage());
+            }
+        }
+        return null;
     }
 
     /**

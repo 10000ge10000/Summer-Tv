@@ -99,8 +99,8 @@ public class RemoteServer extends NanoHTTPD {
     }
 
     public RemoteServer(int port, Context context) {
-        // 只绑定本机回环地址：v1.0.20 起去掉手机推送 / 远程搜索，局域网与外部设备无法访问这个服务
-        super("127.0.0.1", port);
+        // 监听全部网卡以支持同局域网手机扫码推送配置；入口 serve() 通过 isPrivateClient() 严格限制仅放行私有网段与回环
+        super(port);
         mContext = context;
         addGetRequestProcess();
         addPostRequestProcess();

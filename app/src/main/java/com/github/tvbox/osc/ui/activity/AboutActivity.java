@@ -11,6 +11,7 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.commercial.MonetizationManager;
+import com.github.tvbox.osc.live.LiveRepository;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.dialog.ApiDialog;
 import com.github.tvbox.osc.ui.dialog.TipDialog;
@@ -84,6 +85,7 @@ public class AboutActivity extends BaseActivity {
                 Toast.makeText(this, R.string.about_source_updated, Toast.LENGTH_SHORT).show();
                 reloadAppWithNewConfig();
             });
+            dialog.setOnSavedListener(this::refreshSourceStatus);
             dialog.show();
         });
 
@@ -101,6 +103,8 @@ public class AboutActivity extends BaseActivity {
                             String defaultUrl = getString(R.string.app_source);
                             Hawk.put(HawkConfig.API_URL, defaultUrl);
                             Hawk.put(HawkConfig.HOME_API, "");
+                            Hawk.put(HawkConfig.LIVE_URL, "");
+                            LiveRepository.get().markStale();
                             try {
                                 File cache = new File(getFilesDir().getAbsolutePath() + "/" + MD5.encode(defaultUrl));
                                 if (cache.exists()) cache.delete();
@@ -162,19 +166,35 @@ public class AboutActivity extends BaseActivity {
                 MonetizationManager.analyticsAllowed() ? "已开启" : "已关闭"));
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshSourceStatus();
+    }
+
     private void refreshSourceStatus() {
         String defaultUrl = getString(R.string.app_source);
         String currentUrl = Hawk.get(HawkConfig.API_URL, defaultUrl);
-        boolean isCustom = !TextUtils.isEmpty(currentUrl) && !currentUrl.equals(defaultUrl);
+        String customLiveUrl = Hawk.get(HawkConfig.LIVE_URL, "");
+        if (customLiveUrl != null) customLiveUrl = customLiveUrl.trim();
+        boolean isCustomApi = !TextUtils.isEmpty(currentUrl) && !currentUrl.equals(defaultUrl);
+        boolean isCustomLive = !TextUtils.isEmpty(customLiveUrl);
+        int siteCount = ApiConfig.get().getSourceBeanList() == null ? 0 : ApiConfig.get().getSourceBeanList().size();
+
         if (resetSourceBtn != null) {
-            resetSourceBtn.setVisibility(isCustom ? View.VISIBLE : View.GONE);
+            resetSourceBtn.setVisibility((isCustomApi || isCustomLive) ? View.VISIBLE : View.GONE);
         }
         if (sourceStatusView != null) {
-            if (isCustom) {
-                sourceStatusView.setText(getString(R.string.about_custom_source_active, currentUrl));
+            StringBuilder sb = new StringBuilder();
+            if (isCustomApi) {
+                sb.append(getString(R.string.about_custom_source_active_count, siteCount, currentUrl));
             } else {
-                sourceStatusView.setText(R.string.about_custom_source_hint);
+                sb.append(getString(R.string.about_default_source_count, siteCount));
             }
+            if (isCustomLive) {
+                sb.append('\n').append(getString(R.string.about_custom_live_active, customLiveUrl));
+            }
+            sourceStatusView.setText(sb.toString());
         }
     }
 
