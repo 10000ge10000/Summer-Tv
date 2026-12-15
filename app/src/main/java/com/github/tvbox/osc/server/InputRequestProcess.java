@@ -33,39 +33,45 @@ public class InputRequestProcess implements RequestProcess {
         DataReceiver mDataReceiver = remoteServer.getDataReceiver();
         switch (fileName) {
             case "/action":
-                if (params.get("do") != null && mDataReceiver != null) {
-                    String action = params.get("do");
-
-                    switch (action) {
-                        case "search": {
-                            mDataReceiver.onTextReceived(params.get("word").trim());
-                            break;
-                        }
-                        case "api": {
-                            mDataReceiver.onApiReceived(params.get("url").trim());
-                            break;
-                        }
-                        case "live": {
-                            mDataReceiver.onLiveReceived(params.get("url").trim());
-                            break;
-                        }
-                        case "epg": {
-                            mDataReceiver.onEpgReceived(params.get("url").trim());
-                            break;
-                        }
-                        case "proxys": {
-                            mDataReceiver.onProxysReceived(params.get("url").trim());
-                            break;
-                        }
-                        case "push": {
-                            // 暂未实现
-                            mDataReceiver.onPushReceived(params.get("url").trim());
-                            break;
-                        }
-                        case "mirror": {
-                            //推送当前电影、电视剧……
-                            mDataReceiver.onMirrorReceived(params.get("id").trim(), params.get("sourceKey").trim());
-                            return RemoteServer.createPlainTextResponse(NanoHTTPD.Response.Status.OK, "mirrored");
+                if (params != null && params.get("do") != null) {
+                    String action = params.get("do").trim();
+                    // 已关闭手动添加自定义源功能，拒绝通过远程接口推送影视源或直播源地址
+                    if ("api".equals(action) || "live".equals(action)) {
+                        return RemoteServer.createPlainTextResponse(NanoHTTPD.Response.Status.FORBIDDEN, "custom source disabled");
+                    }
+                    if (mDataReceiver != null) {
+                        switch (action) {
+                            case "search": {
+                                String word = params.get("word");
+                                if (word != null) mDataReceiver.onTextReceived(word.trim());
+                                break;
+                            }
+                            case "epg": {
+                                String url = params.get("url");
+                                if (url != null) mDataReceiver.onEpgReceived(url.trim());
+                                break;
+                            }
+                            case "proxys": {
+                                String url = params.get("url");
+                                if (url != null) mDataReceiver.onProxysReceived(url.trim());
+                                break;
+                            }
+                            case "push": {
+                                // 暂未实现
+                                String url = params.get("url");
+                                if (url != null) mDataReceiver.onPushReceived(url.trim());
+                                break;
+                            }
+                            case "mirror": {
+                                //推送当前电影、电视剧……
+                                String id = params.get("id");
+                                String sourceKey = params.get("sourceKey");
+                                if (id != null && sourceKey != null) {
+                                    mDataReceiver.onMirrorReceived(id.trim(), sourceKey.trim());
+                                    return RemoteServer.createPlainTextResponse(NanoHTTPD.Response.Status.OK, "mirrored");
+                                }
+                                return RemoteServer.createPlainTextResponse(NanoHTTPD.Response.Status.BAD_REQUEST, "missing mirror params");
+                            }
                         }
                     }
                 }

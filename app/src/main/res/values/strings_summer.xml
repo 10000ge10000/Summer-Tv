@@ -21,7 +21,7 @@
     <string name="update_downloading_prepare">Connecting to download mirror…</string>
     <string name="update_downloading_progress">Downloaded %1$d%% (%2$s / %3$s)</string>
     <string name="update_downloading_bytes">Downloaded %1$s…</string>
-    <string name="update_install_permission_hint">The update package is downloaded and verified. Please enable \"Allow from this source\" in system settings, then return and tap Update Now to install directly.</string>
+    <string name="update_install_permission_hint">The update package is downloaded and verified. Please enable \"Allow from this source\" in system settings, then return to launch the installer automatically.</string>
     <string name="update_open_settings">Open Settings</string>
     <string name="update_download_failed_fallback">In-app download failed (%1$s). Open in browser instead?</string>
     <string name="update_installer_failed_fallback">Unable to launch system installer on this device. Download in browser instead?</string>

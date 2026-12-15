@@ -165,18 +165,14 @@ public class App extends MultiDexApplication {
         LiveMigration.run();
         boolean hadDebugOpen = Hawk.contains(HawkConfig.DEBUG_OPEN);
         boolean oldDebugOpen = Hawk.get(HawkConfig.DEBUG_OPEN, false);
-        boolean hadApiUrl = Hawk.contains(HawkConfig.API_URL);
         String oldApiUrl = Hawk.get(HawkConfig.API_URL, "");
-        if (isRevokedLiveUrl(oldApiUrl)) {
-            oldApiUrl = "";
-        }
-        boolean hadLiveUrl = Hawk.contains(HawkConfig.LIVE_URL);
-        String oldLiveUrl = Hawk.get(HawkConfig.LIVE_URL, "");
-        if (isRevokedLiveUrl(oldLiveUrl)) {
-            oldLiveUrl = "";
-        }
+        boolean wasCustomApiUrl = oldApiUrl != null && !oldApiUrl.isEmpty() && !DEFAULT_API_URL.equals(oldApiUrl);
         boolean hadHomeApi = Hawk.contains(HawkConfig.HOME_API);
         String oldHomeApi = Hawk.get(HawkConfig.HOME_API, "");
+        if (wasCustomApiUrl) {
+            // 已关闭自定义源功能：曾填过自定义源的老用户平滑切回内置默认源，同时清掉旧自定义源的站点 key
+            oldHomeApi = DEFAULT_HOME_SOURCE_KEY;
+        }
         if ("ffzy".equals(oldHomeApi) && !Hawk.get("home_api_movie_default_migrated", false)) {
             oldHomeApi = "";
             Hawk.put("home_api_movie_default_migrated", true);
@@ -217,8 +213,7 @@ public class App extends MultiDexApplication {
         Hawk.put(HawkConfig.PLAY_TYPE, DEFAULT_VOD_PLAYER_TYPE);              //点播: 0=系统, 1=IJK, 2=Exo
         Hawk.put(HawkConfig.LIVE_PLAYER_TYPE, DEFAULT_LIVE_PLAYER_TYPE);       //直播: 0=系统, 1=IJK, 2=Exo
         if (hadDebugOpen) Hawk.put(HawkConfig.DEBUG_OPEN, oldDebugOpen);
-        if (hadApiUrl) Hawk.put(HawkConfig.API_URL, oldApiUrl);
-        if (hadLiveUrl) Hawk.put(HawkConfig.LIVE_URL, oldLiveUrl);
+        // 固定使用内置默认点播源与直播源，不再恢复自定义 API_URL / LIVE_URL
         if (hadHomeApi) Hawk.put(HawkConfig.HOME_API, oldHomeApi);
         // 精简后无设置页切换入口，老设备遗留的站点推荐（固定 20 条且含动漫）统一收敛为豆瓣影剧无限流
         Hawk.put(HawkConfig.HOME_REC, 0);

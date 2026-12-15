@@ -21,7 +21,7 @@
     <string name="update_downloading_prepare">正在连接下载节点…</string>
     <string name="update_downloading_progress">已下载 %1$d%%（%2$s / %3$s）</string>
     <string name="update_downloading_bytes">已下载 %1$s…</string>
-    <string name="update_install_permission_hint">安装包已下载并校验通过。请先在系统设置中开启「允许安装未知应用」，开启后返回再次点击「检查更新 → 立即更新」即可直接安装（无需重新下载）。</string>
+    <string name="update_install_permission_hint">安装包已下载并校验通过。请先在系统设置中开启「允许安装未知应用」，开启后返回应用将自动拉起系统安装器。</string>
     <string name="update_open_settings">去开启权限</string>
     <string name="update_download_failed_fallback">应用内下载失败（%1$s），是否改用浏览器下载安装包？</string>
     <string name="update_installer_failed_fallback">当前设备无法直接拉起系统安装器，是否改用浏览器下载安装？</string>
