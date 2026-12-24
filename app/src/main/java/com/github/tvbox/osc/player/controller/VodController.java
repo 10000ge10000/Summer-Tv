@@ -1127,7 +1127,7 @@ public class VodController extends BaseController {
         void showDanmuSetting();
 
         /** 首次进入播放状态（首帧），用于统计起播耗时 */
-        void playStarted();
+        void playbackState(int state);
 
         /** 用户在播控栏点击「播错了」：标记本片错配并切下一候选源 */
         void reportWrongSourceAndSwitch();
@@ -1281,6 +1281,7 @@ public class VodController extends BaseController {
     @Override
     protected void onPlayStateChanged(int playState) {
         super.onPlayStateChanged(playState);
+        if (listener != null) listener.playbackState(playState);
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH_NOTIFY, null));
         switch (playState) {
             case VideoView.STATE_IDLE:
@@ -1289,8 +1290,6 @@ public class VodController extends BaseController {
                 isPaused = false;
                 mPauseImg.setImageDrawable(getResources().getDrawable(R.drawable.v_pause));
                 startProgress();
-                MonetizationManager.get().trackPlaySuccess("vod");
-                listener.playStarted();
                 break;
             case VideoView.STATE_PAUSED:
                 isPaused = true;

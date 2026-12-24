@@ -60,6 +60,9 @@ import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.EXOmPlayer;
 import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.MyVideoView;
+import com.github.tvbox.osc.util.EpisodeMatcher;
+import com.github.tvbox.osc.commercial.MonetizationManager;
+import xyz.doikki.videoplayer.player.VideoView;
 import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
 import com.github.tvbox.osc.player.TrackInfo;
 import com.github.tvbox.osc.player.TrackInfoBean;
@@ -271,9 +274,11 @@ public class PlayFragment extends BaseLazyFragment {
                 } else if (msg.what == MSG_BLACK_SCREEN_CHECK) {
                     onBlackScreenCheck();
                 } else if (msg.what == MSG_STABLE_PLAY) {
-                    triedFlags.clear();
-                    autoRetryCount = 0;
-                    onStablePlayReached();
+                    if (isAdvancing() && firstFrameRecorded) {
+                        triedFlags.clear();
+                        autoRetryCount = 0;
+                        onStablePlayReached();
+                    }
                 } else if (msg.what == MSG_SITE_TIMEOUT) {
                     onFailoverSiteResult(null, true);
                 } else if (msg.what == 100) {
@@ -290,6 +295,9 @@ public class PlayFragment extends BaseLazyFragment {
             }
         });
         mVideoView = findViewById(R.id.mVideoView);
+        if (isStandalone()) {
+            advisor = new StallAdvisor(mVideoView, findViewById(R.id.playbackNotice), this::switchWithProgress);
+        }
         mPlayLoadTip = findViewById(R.id.play_load_tip);
         mPlayLoading = findViewById(R.id.play_loading);
         mPlayLoadErr = findViewById(R.id.play_load_error);
@@ -313,6 +321,7 @@ public class PlayFragment extends BaseLazyFragment {
                     e.printStackTrace();
                 }
                 long skip = st * 1000L;
+                if (resumeAt >= 0 && url != null && url.equals(progressKey)) return Math.max(skip, resumeAt);
                 if (CacheManager.getCache(MD5.string2MD5(url)) == null) {
                     return skip;
                 }
@@ -332,8 +341,8 @@ public class PlayFragment extends BaseLazyFragment {
             }
 
             @Override
-            public void playStarted() {
-                onFirstFrame();
+            public void playbackState(int state) {
+                observePlayback(state);
             }
 
             @Override
@@ -382,6 +391,7 @@ public class PlayFragment extends BaseLazyFragment {
             public void updatePlayerCfg() {
                 mVodInfo.playerCfg = mVodPlayerCfg.toString();
                 if (playSwitched) {
+                    if (!firstFrameRecorded) return;
                     // 换过线路 / 站点后详情页的 vodInfo 已过期，由本页直接写历史
                     savePlaySwitched();
                 } else {
@@ -1160,6 +1170,8 @@ public class PlayFragment extends BaseLazyFragment {
         mVodInfo = (VodInfo) bundle.getSerializable("VodInfo");
         sourceKey = bundle.getString("sourceKey");
         sourceBean = ApiConfig.get().getSource(sourceKey);
+        resumeAt = -1;
+        previousRecord = null;
         siteCandidates.clear();
         siteCandidates.addAll(PlaybackCandidates.get(bundle.getString(PlaybackCandidates.EXTRA_TOKEN, null)));
         if (mController != null) {
@@ -1259,11 +1271,16 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     public boolean onBackPressed() {
+        if (advisor != null && advisor.visible()) {
+            advisor.decline();
+            return true;
+        }
         return mController.onBackPressed();
     }
 
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null) {
+            if (advisor != null && advisor.visible()) return false;
             return mController.onKeyEvent(event);
         }
         return false;
@@ -1275,6 +1292,7 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onPause() {
         super.onPause();
+        stopObservation();
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(0);
             mVideoView.pause();
@@ -1287,6 +1305,7 @@ public class PlayFragment extends BaseLazyFragment {
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(1);
             mVideoView.resume();
+            observePlayback(mVideoView.getCurrentPlayState());
         }
     }
 
@@ -1306,6 +1325,9 @@ public class PlayFragment extends BaseLazyFragment {
 
     @Override
     public void onDestroyView() {
+        if (advisor != null) advisor.release();
+        advisor = null;
+        stopObservation();
         super.onDestroyView();
         if(executorService!=null){
             executorService.shutdownNow();
@@ -1402,6 +1424,11 @@ public class PlayFragment extends BaseLazyFragment {
      * 换线、换站只在独立播放页做；详情页小窗保持原行为。
      */
     boolean autoRetry() {
+        if (firstFrameRecorded && mVideoView != null && mVodInfo != null && mVodInfo.seriesMap != null
+                && mVideoView.getCurrentPosition() > 0) {
+            resumeAt = mVideoView.getCurrentPosition();
+            resumeEpisode = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex()).name;
+        }
         if (loadFoundVideoUrls != null && loadFoundVideoUrls.size() > 0) {
             autoRetryFromLoadFoundVideoUrls();
             return true;
@@ -1450,17 +1477,109 @@ public class PlayFragment extends BaseLazyFragment {
     private long playRequestAt = 0;
     private boolean firstFrameRecorded = false;
 
+    private StallAdvisor advisor;
+    private long resumeAt = -1;
+    private VodInfo previousRecord;
+    private String resumeEpisode;
+
+    private boolean isAdvancing() {
+        if (!isResumed() || mVideoView == null || !mVideoView.isPlaying()) return false;
+        int state = mVideoView.getCurrentPlayState();
+        return (state == VideoView.STATE_PLAYING || state == VideoView.STATE_BUFFERED)
+                && mVideoView.hasRenderedOutput();
+    }
+
+    private final Runnable waitForFrame = new Runnable() {
+        @Override public void run() {
+            if (mVideoView == null || !isResumed()) return;
+            if (!isAdvancing()) {
+                if (SystemClock.elapsedRealtime() - playRequestAt < START_WATCHDOG_MS)
+                    mHandler.postDelayed(this, 120);
+                return;
+            }
+            onFirstFrame();
+            if (!mHandler.hasMessages(MSG_STABLE_PLAY)) {
+                mHandler.sendEmptyMessageDelayed(MSG_STABLE_PLAY, STABLE_PLAY_MS);
+            }
+        }
+    };
+
+    private void stopObservation() {
+        if (mHandler != null) {
+            mHandler.removeCallbacks(waitForFrame);
+            mHandler.removeMessages(MSG_STABLE_PLAY);
+            mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
+        }
+        if (advisor != null) advisor.end();
+    }
+
+    private void observePlayback(int state) {
+        if (mHandler == null || mVideoView == null) return;
+        mHandler.removeCallbacks(waitForFrame);
+        if (state == VideoView.STATE_PLAYING || state == VideoView.STATE_BUFFERED) {
+            if (advisor != null) advisor.end();
+            if (!firstFrameRecorded && !mHandler.hasMessages(MSG_BLACK_SCREEN_CHECK)) {
+                mHandler.sendEmptyMessageDelayed(MSG_BLACK_SCREEN_CHECK, BLACK_SCREEN_CHECK_MS);
+            }
+            mHandler.post(waitForFrame);
+            return;
+        }
+        mHandler.removeMessages(MSG_STABLE_PLAY);
+        mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
+        if (advisor == null) return;
+        if (state == VideoView.STATE_BUFFERING && firstFrameRecorded && isResumed() && !extPlay) {
+            advisor.begin(mVodInfo, siteCandidates);
+        } else {
+            advisor.end();
+        }
+    }
+
+    private void switchWithProgress(VodInfo target, String flag, int index) {
+        if (mVideoView == null || mVodInfo == null || !isResumed()) return;
+        long position = mVideoView.getCurrentPosition();
+        resumeAt = Math.max(0L, position);
+        if (target != mVodInfo) {
+            previousRecord = mVodInfo;
+            mVodInfo = target;
+            sourceKey = target.sourceKey;
+            sourceBean = ApiConfig.get().getSource(sourceKey);
+            for (int i = siteCandidates.size() - 1; i >= 0; i--) {
+                if (sourceKey.equals(siteCandidates.get(i).sourceKey)) siteCandidates.remove(i);
+            }
+            triedFlags.clear();
+            target.playerCfg = "";
+        } else {
+            triedFlags.add(mVodInfo.playFlag);
+        }
+        target.playFlag = flag;
+        setEpisode(target, index, target.seriesMap.get(flag).size());
+        resumeEpisode = target.seriesMap.get(flag).get(index).name;
+        if (previousRecord != null) initPlayerCfg();
+        autoRetryCount = 0;
+        failoverEpisode = index;
+        playSwitched = true;
+        play(false);
+    }
+
     private void onFirstFrame() {
         if (firstFrameRecorded || mVodInfo == null) return;
         firstFrameRecorded = true;
         mHandler.removeMessages(MSG_START_WATCHDOG);
         long cost = SystemClock.elapsedRealtime() - playRequestAt;
+        if (com.github.tvbox.osc.BuildConfig.DEBUG)
+            android.util.Log.d("SummerPlayback", "firstFrameMs=" + cost);
         SiteQualityStore.recordSuccess(sourceKey, cost);
         SiteQualityStore.recordSuccess(SiteQualityStore.lineKey(sourceKey, mVodInfo.playFlag), cost);
         mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
-        mHandler.sendEmptyMessageDelayed(MSG_BLACK_SCREEN_CHECK, BLACK_SCREEN_CHECK_MS);
-        mHandler.removeMessages(MSG_STABLE_PLAY);
-        mHandler.sendEmptyMessageDelayed(MSG_STABLE_PLAY, STABLE_PLAY_MS);
+        MonetizationManager.get().trackPlaySuccess("vod");
+        resumeAt = -1;
+        if (playSwitched) {
+            savePlaySwitched();
+            if (previousRecord != null && !previousRecord.sourceKey.equals(sourceKey)) {
+                RoomDataManger.deleteVodRecord(previousRecord.sourceKey, previousRecord);
+            }
+            previousRecord = null;
+        }
     }
 
     private void recordCurrentCompatMode() {
@@ -1621,8 +1740,10 @@ public class PlayFragment extends BaseLazyFragment {
             if (triedFlags.contains(flag.name)) continue;
             triedFlags.add(flag.name);
             List<VodInfo.VodSeries> list = mVodInfo.seriesMap.get(flag.name);
-            int idx = SourceRanker.alignEpisode(episodeNames(list), curName, curIdx, cur.size());
+            int idx = EpisodeMatcher.verifiedEpisode(mVodInfo.name, episodeNames(cur),
+                    mVodInfo.name, episodeNames(list), curIdx);
             if (idx < 0) continue;
+            if (resumeAt >= 0) resumeEpisode = list.get(idx).name;
             mVodInfo.playFlag = flag.name;
             setEpisode(mVodInfo, idx, list.size());
             failoverEpisode = mVodInfo.getplayIndex();
@@ -1704,14 +1825,14 @@ public class PlayFragment extends BaseLazyFragment {
         List<String> curNames = episodeNames(cur);
         for (VodInfo.VodSeriesFlag flag : info.seriesFlags) {
             List<VodInfo.VodSeries> list = info.seriesMap.get(flag.name);
-            int idx = com.github.tvbox.osc.util.EpisodeMatcher.alignEpisode(
-                    mVodInfo.name, curNames, info.name, episodeNames(list), curName, curIdx, cur.size());
+            int idx = EpisodeMatcher.verifiedEpisode(mVodInfo.name, curNames, info.name, episodeNames(list), curIdx);
             if (idx < 0) continue;
             info.playFlag = flag.name;
             setEpisode(info, idx, list.size());
             info.playerCfg = "";
-            // 旧站点的历史记录换成新站点的，避免历史里出现两条同名影片
-            RoomDataManger.deleteVodRecord(mVodInfo.sourceKey, mVodInfo);
+            // 等新的画面真正开始播放后再迁移历史。
+            if (previousRecord == null) previousRecord = mVodInfo;
+            if (resumeAt >= 0) resumeEpisode = list.get(idx).name;
             mVodInfo = info;
             sourceKey = c.sourceKey;
             sourceBean = ApiConfig.get().getSource(sourceKey);
@@ -1779,9 +1900,10 @@ public class PlayFragment extends BaseLazyFragment {
         mHandler.removeMessages(MSG_START_WATCHDOG);
         mHandler.removeMessages(MSG_BLACK_SCREEN_CHECK);
         mHandler.removeMessages(MSG_STABLE_PLAY);
-        if (playSwitched) {
-            savePlaySwitched();
-        } else {
+        if (advisor != null) advisor.reset();
+        mHandler.removeCallbacks(waitForFrame);
+        if (reset || !TextUtils.equals(resumeEpisode, vs.name)) resumeAt = -1;
+        if (!playSwitched) {
             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, mVodInfo.getplayIndex()));
         }
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH_NOTIFY, mVodInfo.name + "&&" + vs.name));

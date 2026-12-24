@@ -12,6 +12,14 @@ import androidx.annotation.Nullable;
  * Created by Doikki on 2022/7/18.
  */
 public class VideoView extends BaseVideoView<AbstractPlayer> {
+    public boolean hasRenderedOutput() {
+        if (mMediaPlayer == null) return false;
+        if (!(mMediaPlayer instanceof xyz.doikki.videoplayer.exo.ExoMediaPlayer)) return true;
+        xyz.doikki.videoplayer.exo.ExoMediaPlayer exo =
+                (xyz.doikki.videoplayer.exo.ExoMediaPlayer) mMediaPlayer;
+        return !exo.hasVideoTrack() || exo.isVideoFrameRendered();
+    }
+
     public VideoView(@NonNull Context context) {
         super(context);
     }

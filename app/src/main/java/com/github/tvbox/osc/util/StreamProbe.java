@@ -160,6 +160,15 @@ public final class StreamProbe {
     /** 探测单条播放 URL，支持指定 LIGHT / WARM_SHARE 模式与探源分组 ID。 */
     public static Result probeUrl(String url, Map<String, String> headers, String sourceKey,
                                   ProbeMode mode, String probeGroupId, AtomicBoolean cancelled) {
+        return probe(url, headers, sourceKey, mode, probeGroupId, cancelled, false);
+    }
+
+    public static Result probeFresh(String url, String site, AtomicBoolean cancelled) {
+        return probe(url, null, site, ProbeMode.LIGHT, null, cancelled, true);
+    }
+
+    private static Result probe(String url, Map<String, String> headers, String sourceKey,
+                                ProbeMode mode, String probeGroupId, AtomicBoolean cancelled, boolean fresh) {
         if (cancelled != null && cancelled.get()) {
             return new Result(Status.FAILED, 0, "cancelled", null);
         }
@@ -176,7 +185,7 @@ public final class StreamProbe {
 
         // LIGHT 模式命中缓存直接返回；WARM_SHARE 模式若缓存已失效或未预热则继续预热
         long now = System.currentTimeMillis();
-        CacheEntry cached = CACHE.get(trimmed);
+        CacheEntry cached = fresh ? null : CACHE.get(trimmed);
         if (cached != null && cached.expireAt > now) {
             if (mode == ProbeMode.LIGHT || !cached.result.isPlayable()) {
                 return cached.result;

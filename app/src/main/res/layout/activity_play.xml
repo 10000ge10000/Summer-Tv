@@ -47,4 +47,7 @@
         android:text="@string/play_loading"
         android:textColor="@color/st_text_secondary"
         android:textSize="@dimen/st_text_subtitle" />
+    <include layout="@layout/layout_playback_notice" android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="50mm" android:layout_width="600mm"
+        android:layout_height="wrap_content" android:visibility="gone"/>
 </FrameLayout>

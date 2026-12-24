@@ -140,6 +140,13 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         setOptions();
 
         mMediaPlayer.addListener(this);
+        if (com.github.tvbox.osc.BuildConfig.DEBUG) {
+            mMediaPlayer.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+                @Override public void onDroppedVideoFrames(EventTime eventTime, int count, long elapsedMs) {
+                    Log.d("SummerPlayback", "dropped=" + count + " intervalMs=" + elapsedMs);
+                }
+            });
+        }
         mMediaSourceHelper.clearSocksProxy();
     }
 

@@ -36,7 +36,7 @@ import okhttp3.Response;
  *
  * <p>来源按优先级合并：
  * <ol>
- *   <li>用户维护的 iptv-api 结果（冷启动远程刷新后的磁盘缓存，没有缓存时用打包的 user_result）；</li>
+ *   <li>用户维护的 iptv-api 结果（安装包 user_result 始终保留，远程缓存作为增补）；</li>
  *   <li>打包的 verified_live_fallback；</li>
  *   <li>打包的 live_curated（经 tools/live-check 检测的公开免费源）；</li>
  *   <li>配置 JSON 自带的 lives：内联列表直接合并；地址形式的下载后合并，带磁盘缓存，失败时只用内置源。</li>
@@ -153,6 +153,7 @@ public final class LiveRepository {
     /** 后台线程：读取并合并所有来源 */
     private List<LiveChannelGroup> buildGroups() {
         List<LiveSourceParser.Entry> entries = new ArrayList<>();
+        appendEntries(entries, "bundled", readRaw(R.raw.user_result), false);
         appendEntries(entries, "remote", readRemoteLive(), false);
         appendEntries(entries, "verified", readRaw(R.raw.verified_live_fallback), false);
         appendEntries(entries, "curated", readRaw(R.raw.live_curated), false);
@@ -244,7 +245,32 @@ public final class LiveRepository {
                 LOG.e("Read remote live cache failed: " + e.getMessage());
             }
         }
-        return readRaw(R.raw.user_result);
+        return "";
+    }
+
+    public void updateRemote(final String incoming, final Runnable accepted, final Runnable rejected) {
+        executor.execute(() -> {
+            File cache = new File(App.getInstance().getFilesDir(), REMOTE_LIVE_CACHE_FILE);
+            File temp = new File(cache.getPath() + ".tmp");
+            try {
+                String merged = LiveCatalog.merge(readRemoteLive(), incoming);
+                if (merged == null) {
+                    mainHandler.post(rejected);
+                    return;
+                }
+                try (FileOutputStream output = new FileOutputStream(temp)) {
+                    output.write(merged.getBytes("UTF-8"));
+                    output.getFD().sync();
+                }
+                // 同目录原子替换，写入中断时保留之前的缓存。
+                android.system.Os.rename(temp.getPath(), cache.getPath());
+                markStale();
+                mainHandler.post(accepted);
+            } catch (Exception failure) {
+                temp.delete();
+                mainHandler.post(rejected);
+            }
+        });
     }
 
     /**
